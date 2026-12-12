@@ -1,0 +1,65 @@
+# N2O: Nitrous Oxide (PS1, SLUS-00637) static recomp: working notes
+
+Started 2026-12-11 from the dmrecomp PS1 runtime (dmrecomp commit 8440012).
+
+## Disc
+
+- Image used: `..\N2O Nitrous Oxide (U)\N2O.img` (CloneCD: `.ccd` + `.img` + `.sub`). A `.cue` with one `.bin` per
+  track (Redump style) also works: tested with a split copy, same CD audio behaviour.
+- Extracted files: `..\disc` (`python -I tools/extract_iso.py <img> ..\disc`).
+- `SLUS_006.37` (boot, 80010880) is a loader. It Execs `NEW.EXE` (front end, attract, movies) and then `N2O.EXE`
+  (the game). Both load at 80021500, so they are two modules told apart by a signature read at their entry point.
+- Music is CD audio, tracks 2 to 11. Movies: `N2O.STR`; XA streams: `*.SXA`.
+
+## Build and run
+
+```
+python -I tools/regen.py --game n2o ../disc gen
+cmake -S . -B build -G "MinGW Makefiles"      (gcc from WinLibs, as dmrecomp)
+cmake --build build -j 16
+build/n2orecomp.exe "C:/.../N2O.img"         (or a .cue; settings in n2orecomp.ini)
+```
+
+Test runs: work in `testrun/` (ignored by git). Use `DMRECOMP_GFX_TEST=nopad`, `--turbo`, `--set volume=0`,
+`--shot-every N`, `--script`, `RECOMP_DISCOVER=1`. `tools/iterate.sh <img> <secs> <rounds>` adds missing entries.
+
+Script additions made here: `frame:btn*N` holds a button N frames; `frame:2x` presses player 2's X only
+(`1x` player 1 only). Two-player modes need `--set player2=2` (a second pad), or the main menu skips them.
+
+Menu facts for scripts (turbo, nopad, no card): title "press X" from about frame 3200; X at 3600 opens the main menu.
+The first down press after the menu opens moves the wheel 3 places (one player -> load saved game); later presses
+move 1. Pad bytes are clean (checked with --log-sio), so this is the game's wheel, not input: check it by hand.
+Main menu order: one player, two player, split two player, load saved game, view high scores, game options,
+view credits, tutorial.
+
+## What was fixed for this game
+
+- recomp.py: a branch whose delay slot is not an instruction (data taken for code) gave C that did not compile.
+- Pad driver (new 8002dde4, n2o 8007cdf4, and their delay loops) waits for the pad's acknowledge by counting loop
+  turns: with the CPU assist halving instruction cost, 84% of polls timed out and the game said "please insert
+  controller". These are `fullcost` in games/n2o.json, as are the libetc VSync wait loops (main 8001a59c,
+  new 80027184, n2o 80071f34).
+- CD audio: the runtime had a fixed 2-track table and ignored Play. Now cdrom.c has the real track list (from the
+  .cue, or the .ccd with pregaps from the .sub), GetTN/GetTD/GetlocP answer from it, and Play streams the sectors to
+  the SPU with autopause and reports.
+- HLE BIOS: an event handler is now called with DeliverEvent's class and spec in a0/a1. N2O's music handler
+  (n2o 8004cb54) checks a0 is the CD-ROM class before it sets the flag that starts the next track (8004cc34 picks it).
+
+## Verified (scripted runs, screenshots, logs)
+
+- Boot, FOX/Gremlin movie with sound, title, attract mode, main menu.
+- One player race, game over, ship select, back to attract; tutorial; credits; high scores; game options.
+- Two player (shared screen) and split-screen two player, to the high-score name entry.
+- Music: every track plays to its end and the game moves on to the next (tracks 2 to 11, then round again).
+- Memory card: options -> save set-up writes `BASLUS-00637` ("ok saved"); a fresh boot loads it ("ok done").
+- No missing functions in any of these runs (RECOMP_DISCOVER=1).
+
+## Not verified / open
+
+- Nothing played by hand yet: input feel, the 3-place jump of the menu wheel, sound balance, frame pacing.
+- Track 11: the disc's own table of contents puts it at 43:00:00, 30 s before its audio starts (subchannel says
+  43:32:07). A real drive reports the same, so the game plays the last 30 s of track 10 before track 11. Left as is.
+- "Load saved game" (game progress, not set-up) not tried with a save present; how progress is saved not found yet.
+- Hi-res `scale=2`: a race renders correctly (screenshot). Widescreen (`widescreen=16:9`), FSR and the GL renderer:
+  inherited from dmrecomp, not checked for this game (Dave Mirra's HUD/sky/view-cone hooks are not set up for N2O).
+- No launcher / packaging / RecompLauncher entry yet; no GitHub repo.
