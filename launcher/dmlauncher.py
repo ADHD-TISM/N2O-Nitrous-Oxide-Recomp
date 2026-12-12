@@ -49,7 +49,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = "ADHD-TISM/N2O-Nitrous-Oxide-Recomp"   # the project's source and its version tags, for every package of the launcher
-LAUNCHER_VERSION = "1"
+LAUNCHER_VERSION = "2"
 # The packages of this launcher, one RecompLauncher entry each: (the launcher's name in its window, header and dialogs;
 # the games it offers, None for all; the repo its releases are on). launcher/release.sh packs one in (PRODUCT=<id>,
 # product.txt); run from source, or packed without one, it is the first. N2O has one package (this launcher came from
@@ -1843,7 +1843,7 @@ SETTINGS = [
      "driver waits for the refresh, a screen below about 60 Hz runs the game at its own rate (slower, with gaps in the sound) and "
      "fast-forward is capped. scale_auto does not lower the resolution while it is on. 0 = frames are shown as soon as "
      "they are ready and can tear"),
-    ("skip_intro", "Gameplay", "Skip the intro movies", "choice", ["always", "after_first", "never"], "always",
+    ("skip_intro", "Gameplay", "Skip the intro movies", "choice", ["always", "after_first", "never"], "after_first",
      "The movies shown when the game starts (the publisher, the developer and the intro): always = skip them every "
      "time, after_first = play them at the first start only, never = always play them"),
     ("cpu_assist", "Gameplay", "Hold 30 fps in busy scenes", "bool", B01, "1",

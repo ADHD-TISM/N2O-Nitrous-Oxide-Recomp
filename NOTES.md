@@ -54,6 +54,25 @@ view credits, tutorial.
 - Memory card: options -> save set-up writes `BASLUS-00637` ("ok saved"); a fresh boot loads it ("ok done").
 - No missing functions in any of these runs (RECOMP_DISCOVER=1).
 
+## Sound crackle at intro scene changes (2026-12-12)
+
+- Reported by hand: crackling for about 2 s after each intro scene change. The intro is the start of three movies
+  (FOX.SXA, N2O.SXA, CRYSTAL.SXA); their XA sound, recorded with --wav, matches an independent decode of the disc
+  (correlation 0.999), so the decoding was right.
+- Cause: the Windows sound output (plat_win32.c, waveOut) had no reserve. Sound arrives at 44056 frames a second
+  (735 a frame at 59.94 Hz) against the device's 44100, so its queue sat near empty and a slow frame left gaps.
+  It now has the cushion and rate steering plat_sdl.c already had (target 3072 frames; logged underruns).
+  Measured over a 40 s real-time intro: queue 2497 to 4180 frames, no underrun.
+- spu.c: the CD/XA ring also waits for 0.1 s of sound after running empty (two 10 ms gaps at scene starts went).
+- The quick switching itself: `skip_intro = always` (the old default, from Dave Mirra) presses Start during the
+  start-up movies. The player new_80022350 takes Start only once the counter at 8005eb94 reaches 181 (about 3 s
+  after power-on), so each logo was cut after 2 to 3 s, mid-sound. Default is now `after_first`: the first start
+  plays all three to their end frames (16x16 marker; FOX 1291, N2O 1261, Crystal 1736 sectors), later starts skip.
+  Checked in a fresh folder: run 1 full, run 2 skipped, intro_seen set. Existing settings files keep their value.
+- Ruled out on the way: instant MDEC decoding (the player does not end on missed frames here; modelling decode time
+  only made movies choppier, so it was not kept).
+- Not checked by ear by me. Dave Mirra (dmrecomp) has the same plat_win32.c audio code.
+
 ## Widescreen (2026-12-11, not released)
 
 - The GTE squeeze from dmrecomp widens the 3D. games/n2o.json adds: `hud_slot` 438 (the race list has 443 slots;

@@ -43,7 +43,10 @@ static u32 *fb; static int fb_w = 640, fb_h = 480;
 static double last_frame;   /* ms */
 static int turbo;
 int g_turbo, g_auto_start;   /* test aids: --turbo, --auto-start N */
-int g_skip_intro = 1;        /* skip_intro: 0 never, 1 always (default, as before), 2 after_first: Start is pressed for the player while the movies shown at start-up play */
+/* skip_intro: 0 never, 1 always, 2 after_first (the default): Start is pressed for the player while the movies shown at
+   start-up play. N2O takes Start only about 3 s after power-on, so "always" cuts each logo off after 2 to 3 s, mid-sound;
+   after_first plays them in full once. */
+int g_skip_intro = 2;
 static int g_intro_seen;      /* intro_seen = 1: the start-up movies have played once, so after_first skips them */
 unsigned g_mdec_frames;      /* movie pictures decoded since start (mdec.c); never reset, unlike g_stat_mdec */
 static unsigned input_frame;
@@ -356,7 +359,7 @@ static void config_write_default(const char *path) {
                "cpu_assist = 1\n"
                "# The movies shown when the game starts (the publisher, the developer and the intro): always = skip them every\n"
                "# time, after_first = play them at the first start only, never = always play them\n"
-               "skip_intro = always\n"
+               "skip_intro = after_first\n"
                "# 1 = they have played once (the game sets it; 0 plays them again at the next start)\n"
                "intro_seen = 0\n"
                "# Sound volume in percent, 0 to 100 (also in the menu while playing)\n"

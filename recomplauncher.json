@@ -303,7 +303,7 @@
       "label": "Intro movies",
       "in": "args",
       "group": "Game",
-      "help": "The FOX and Gremlin logos and the intro movie when the game starts.",
+      "help": "The FOX, N2O and Crystal Method logos when the game starts. The game lets them be skipped only after about 3 seconds, so skipping cuts each one short.",
       "choices": [
         {
           "label": "Game's option",
