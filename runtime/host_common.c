@@ -676,6 +676,7 @@ static void print_stack(FILE *o, u32 hi, int max) {
         if (w >= 0x80010000u && w < hi && !(w & 3)) { fprintf(o, " %08x", w); k++; }
     }
 }
+void host_print_stack(FILE *o, int max) { print_stack(o, 0x80200000u, max); }   /* for logs elsewhere (--log-bios in cdrom.c) */
 static unsigned run_frames;   /* frames since start, for host_quit's report */
 /* For crash.c: where the game stood and what the display ran with. Called from the crash report's own thread while the
    thread that crashed waits, so it only reads. */

@@ -3,9 +3,14 @@
 #include <stdlib.h>
 #include <stdarg.h>
 
-static FILE *bin;
-static u32 bin_sectors;
-static u32 track2_lba = 123425;   /* from the cue sheet: 27:25:50 */
+/* The disc: one or more image files laid end to end (a .cue may name one file per track), and its track list,
+   from the .cue or from a CloneCD .ccd beside the image (cd_load_toc). Without either, the disc is one data track. */
+typedef struct { FILE *f; u32 start, n; } Seg;
+static Seg segs[100]; static int nsegs;
+static u32 bin_sectors;           /* the whole disc, every file */
+typedef struct { u32 idx0, idx1; int audio; } Track;
+static Track tracks[99]; static int ntracks;   /* tracks[0] is track 1; idx0 = start of the pregap, idx1 = INDEX 01 */
+static int playing, play_track; static unsigned play_n;   /* CD audio (Play): the track it is in, sectors played */
 
 static u8 idx, ie = 0x1f, ifl;   /* BIOS leaves all CD IRQs enabled */
 static u8 params[16]; static int nparams;
@@ -25,10 +30,12 @@ static u8 bcd(int v) { return (u8)(((v / 10) << 4) | (v % 10)); }
 static int unbcd(u8 v) { return (v >> 4) * 10 + (v & 15); }
 
 int cd_read_sector_raw(u32 lba, u8 *out) {
-    if (!bin || lba >= bin_sectors) { memset(out, 0, 2352); return 0; }
+    const Seg *sg = NULL;
+    for (int i = 0; i < nsegs; i++) if (lba >= segs[i].start && lba - segs[i].start < segs[i].n) { sg = &segs[i]; break; }
+    if (!sg) { memset(out, 0, 2352); return 0; }
     /* a failed seek or a short read (an image cut short after it was opened, a drive error) gives zeros, never what
        the buffer held from the sector before */
-    if (fseek(bin, (long)lba * 2352, SEEK_SET) == 0 && fread(out, 1, 2352, bin) == 2352) return 1;
+    if (fseek(sg->f, (long)(lba - sg->start) * 2352, SEEK_SET) == 0 && fread(out, 1, 2352, sg->f) == 2352) return 1;
     static int said;   /* said once per run */
     if (!said) { said = 1; fprintf(stderr, "[cd] could not read sector %u of the disc image; it reads as zeros\n", (unsigned)lba); }
     memset(out, 0, 2352);
@@ -108,6 +115,42 @@ static void xa_decode(const u8 *raw) {
     if (!muted) spu_cd_audio(out, o);
 }
 
+/* ---- tracks and CD audio ------------------------------------------------ */
+static int track_at(u32 lba) {   /* index into tracks[] of the track (its pregap included) that holds lba */
+    int t = 0;
+    for (int i = 1; i < ntracks; i++) if (lba >= tracks[i].idx0) t = i;
+    return t;
+}
+
+/* One sector of CD audio: 588 stereo samples at 44100 Hz, 75 sectors a second. With the autopause mode bit the drive
+   pauses (INT4) when the track ends; with the report bit it sends its position (INT1) every 10 sectors. */
+static void play_sector(void) {
+    int t = track_at(cur_lba);
+    if (cur_lba >= bin_sectors || ((mode & 0x02) && t != play_track)) {
+        playing = 0; stat = 0x02; push(4, 0, 1, stat);
+        if (g_log_bios) fprintf(stderr, "[cd] play ends at %u (track %d)\n", cur_lba, t + 1);
+        return;
+    }
+    play_track = t;
+    cd_read_sector_raw(cur_lba, sector);
+    s16 lr[588 * 2]; int peak = 0;
+    for (int i = 0; i < 588 * 2; i++) {
+        lr[i] = (s16)(sector[i * 2] | (sector[i * 2 + 1] << 8));
+        int a = lr[i] < 0 ? -lr[i] : lr[i]; if (a > peak) peak = a;
+    }
+    if (!muted && tracks[t].audio) spu_cd_audio(lr, 588);
+    cur_lba++;
+    if ((mode & 0x04) && ++play_n % 10 == 0 && ifl == 0 && qn == 0) {
+        u32 a = cur_lba + 150, f = a % 75;
+        if ((f / 10) & 1) {   /* every other report gives the position in the track, with bit 7 of the seconds set */
+            u32 r = cur_lba >= tracks[t].idx1 ? cur_lba - tracks[t].idx1 : 0;
+            push(1, 0, 8, stat, bcd(t + 1), cur_lba >= tracks[t].idx1 ? 1 : 0, bcd(r / 4500), bcd((r / 75) % 60) | 0x80, bcd(r % 75), peak & 0xff, peak >> 8);
+        } else
+            push(1, 0, 8, stat, bcd(t + 1), cur_lba >= tracks[t].idx1 ? 1 : 0, bcd(a / 4500), bcd((a / 75) % 60), bcd(f), peak & 0xff, peak >> 8);
+    }
+    t_read = cpu.cycles + CLOCK_HZ / 75;
+}
+
 /* ---- reading ----------------------------------------------------------- */
 static void do_read(void) {
     cd_read_sector_raw(cur_lba, sector);
@@ -132,7 +175,8 @@ void cd_event(void) {
     }
     if (cpu.cycles >= t_read) {
         t_read = ~0ull;
-        if (reading) {
+        if (playing) play_sector();   /* audio does not wait for the game to take an answer */
+        else if (reading) {
             if (ifl == 0 && qn == 0) do_read();
             else t_read = cpu.cycles + 2000;   /* host hasn't acked yet */
         }
@@ -142,29 +186,40 @@ void cd_event(void) {
 
 static void start_read(int xa) {
     if (setloc_pending) { cur_lba = setloc_lba; setloc_pending = 0; }
-    reading = 1; read_xa = xa; stat = 0x22;
+    reading = 1; read_xa = xa; stat = 0x22; playing = 0;
     t_read = cpu.cycles + sector_period() + 20000;
 }
 
 static void command(u8 c) {
     const u32 D = 25000;
-    if (g_log_bios) fprintf(stderr, "[cd] cmd %02x (%d params) lba=%u\n", c, nparams, cur_lba);
+    if (g_log_bios) fprintf(stderr, "[cd] cmd %02x (%d params %02x %02x %02x) lba=%u stat=%02x\n", c, nparams, params[0], params[1], params[2], cur_lba, stat);
+    if (g_log_bios && (c == 0x03 || c == 0x09 || c == 0x0e)) {   /* who asks for music: return addresses on the guest stack */
+        void host_print_stack(FILE *o, int max);
+        fprintf(stderr, "[cd]   stack:"); host_print_stack(stderr, 12); fprintf(stderr, "\n");
+    }
     switch (c) {
     case 0x01: push(3, D, 1, stat); break;
     case 0x02:
         setloc_lba = (u32)((unbcd(params[0]) * 60 + unbcd(params[1])) * 75 + unbcd(params[2])) - 150;
         if (g_log_bios) fprintf(stderr, "[cd] setloc %u\n", setloc_lba);
         setloc_pending = 1; push(3, D, 1, stat); break;
-    case 0x03: reading = 0; t_read = ~0ull; stat = 0x82; push(3, D, 1, stat); break;
+    case 0x03: {   /* Play: the track given, else from the Setloc position, else from where the head is */
+        int t = nparams ? unbcd(params[0]) : 0;
+        if (t >= 1 && t <= ntracks) { cur_lba = tracks[t - 1].idx1; setloc_pending = 0; }
+        else if (setloc_pending) { cur_lba = setloc_lba; setloc_pending = 0; }
+        if (g_log_bios) fprintf(stderr, "[cd] play from %u (track %d)\n", cur_lba, track_at(cur_lba) + 1);
+        reading = 0; playing = 1; play_n = 0; play_track = track_at(cur_lba); stat = 0x82;
+        t_read = cpu.cycles + CLOCK_HZ / 75; push(3, D, 1, stat); break;
+    }
     case 0x06: start_read(0); push(3, D, 1, stat); break;
     case 0x1b: start_read(1); push(3, D, 1, stat); break;
-    case 0x07: reading = 0; t_read = ~0ull; stat = 0x02; push(3, D, 1, stat); push(2, 100000, 1, stat); break;
-    case 0x08: reading = 0; t_read = ~0ull; stat = 0x02; push(3, D, 1, stat); stat = 0x00; push(2, 400000, 1, stat); break;
+    case 0x07: playing = 0; reading = 0; t_read = ~0ull; stat = 0x02; push(3, D, 1, stat); push(2, 100000, 1, stat); break;
+    case 0x08: playing = 0; reading = 0; t_read = ~0ull; stat = 0x02; push(3, D, 1, stat); stat = 0x00; push(2, 400000, 1, stat); break;
     case 0x09: {
-        u8 s = stat; int was = reading; reading = 0; t_read = ~0ull; stat = 0x02;
+        u8 s = stat; int was = reading || playing; reading = playing = 0; t_read = ~0ull; stat = 0x02;
         push(3, D, 1, s); push(2, was ? 1000000 : 70000, 1, stat); break;
     }
-    case 0x0a: mode = 0; reading = 0; t_read = ~0ull; stat = 0x02; push(3, D, 1, stat); push(2, 100000, 1, stat); break;
+    case 0x0a: mode = 0; playing = 0; reading = 0; t_read = ~0ull; stat = 0x02; push(3, D, 1, stat); push(2, 100000, 1, stat); break;
     case 0x0b: muted = 1; push(3, D, 1, stat); break;
     case 0x0c: muted = 0; push(3, D, 1, stat); break;
     case 0x0d: filt_file = params[0]; filt_chan = params[1]; push(3, D, 1, stat); break;
@@ -173,23 +228,24 @@ static void command(u8 c) {
     case 0x10: push(3, D, 8, last_hdr[0], last_hdr[1], last_hdr[2], last_hdr[3],
                     last_hdr[4], last_hdr[5], last_hdr[6], last_hdr[7]); break;
     case 0x11: {
-        u32 a = cur_lba + 150, r = cur_lba >= track2_lba ? cur_lba - track2_lba : cur_lba;
-        int tr = cur_lba >= track2_lba ? 2 : 1;
-        push(3, D, 8, bcd(tr), 1, bcd(r / 4500), bcd((r / 75) % 60), bcd(r % 75),
+        int t = track_at(cur_lba), in1 = cur_lba >= tracks[t].idx1;
+        u32 a = cur_lba + 150, r = in1 ? cur_lba - tracks[t].idx1 : tracks[t].idx1 - cur_lba;   /* a pregap counts down */
+        push(3, D, 8, bcd(t + 1), in1, bcd(r / 4500), bcd((r / 75) % 60), bcd(r % 75),
              bcd(a / 4500), bcd((a / 75) % 60), bcd(a % 75));
         break;
     }
     case 0x12: push(3, D, 1, stat); push(2, 100000, 1, stat); break;
-    case 0x13: push(3, D, 3, stat, 1, 2); break;
+    case 0x13: push(3, D, 3, stat, 1, bcd(ntracks)); break;
     case 0x14: {
         int t = unbcd(params[0]); u32 l;
-        if (t == 0) l = bin_sectors + 150; else if (t == 1) l = 150; else l = track2_lba + 150;
+        if (t > ntracks) { push(5, D, 2, stat | 1, 0x10); break; }
+        l = (t == 0 ? bin_sectors : tracks[t - 1].idx1) + 150;
         push(3, D, 3, stat, bcd(l / 4500), bcd((l / 75) % 60));
         break;
     }
     case 0x15: case 0x16:
         if (setloc_pending) { cur_lba = setloc_lba; setloc_pending = 0; }
-        reading = 0; t_read = ~0ull; stat = 0x42; push(3, D, 1, stat); stat = 0x02; push(2, 150000, 1, stat); break;
+        playing = 0; reading = 0; t_read = ~0ull; stat = 0x42; push(3, D, 1, stat); stat = 0x02; push(2, 150000, 1, stat); break;
     case 0x19:
         if (params[0] == 0x20) push(3, D, 4, 0x94, 0x09, 0x19, 0xc0);
         else push(3, D, 1, stat);
@@ -244,9 +300,105 @@ u32 cd_dma_read(u8 *dst, u32 bytes) {
     return n;
 }
 
+static u32 file_sectors(FILE *f) { fseek(f, 0, SEEK_END); long n = ftell(f); return n > 0 ? (u32)(n / 2352) : 0; }
+
 void cd_init(const char *path) {
-    bin = fopen(path, "rb");
-    if (!bin) host_fatal("Cannot open disc image:\n%s", path);
-    fseek(bin, 0, SEEK_END);
-    bin_sectors = (u32)(ftell(bin) / 2352);
+    FILE *f = fopen(path, "rb");
+    if (!f) host_fatal("Cannot open disc image:\n%s", path);
+    segs[0].f = f; segs[0].start = 0; segs[0].n = bin_sectors = file_sectors(f); nsegs = 1;
+    tracks[0].idx0 = tracks[0].idx1 = 0; tracks[0].audio = 0; ntracks = 1;
+}
+
+static int ends_with(const char *s, const char *e) { size_t a = strlen(s), b = strlen(e); return a >= b && !_stricmp(s + a - b, e); }
+
+/* A .cue: FILE, TRACK and INDEX lines. Each FILE follows the one before it on the disc (a cue with one file per
+   track, as most PS1 dumps are, or one file for the whole disc). PREGAP (silence not in the file) is not handled. */
+static int load_cue(const char *cue) {
+    FILE *c = fopen(cue, "r");
+    if (!c) return 0;
+    char dir[1024] = "", line[1024];
+    const char *sl = strrchr(cue, '/'), *bs = strrchr(cue, '\\');
+    if (bs > sl) sl = bs;
+    if (sl) snprintf(dir, sizeof dir, "%.*s", (int)(sl - cue + 1), cue);
+    Seg ns[100]; int nn = 0; Track nt[99]; int ntr = 0, cur = -1; u32 fstart = 0, total = 0, ok = 1;
+    memset(nt, 0, sizeof nt);
+    while (fgets(line, sizeof line, c)) {
+        char *p = line; while (*p == ' ' || *p == '\t') p++;
+        if (!strncmp(p, "FILE", 4)) {
+            char *q1 = strchr(p, '"'), *q2 = q1 ? strchr(q1 + 1, '"') : NULL, path[2048];
+            if (!q1 || !q2 || nn >= 100) { ok = 0; break; }
+            *q2 = 0; snprintf(path, sizeof path, "%s%s", dir, q1 + 1);
+            FILE *f = fopen(path, "rb");
+            if (!f) { fprintf(stderr, "[cd] %s: cannot open %s\n", cue, path); ok = 0; break; }
+            fstart = total; ns[nn].f = f; ns[nn].start = total; ns[nn].n = file_sectors(f); total += ns[nn].n; nn++;
+        } else if (!strncmp(p, "TRACK", 5)) {
+            int n = atoi(p + 5);
+            if (n < 1 || n > 99) { ok = 0; break; }
+            cur = n - 1; if (n > ntr) ntr = n;
+            nt[cur].audio = strstr(p, "AUDIO") != NULL; nt[cur].idx0 = nt[cur].idx1 = ~0u;
+        } else if (!strncmp(p, "INDEX", 5) && cur >= 0) {
+            int i, m, s2, f2;
+            if (sscanf(p + 5, "%d %d:%d:%d", &i, &m, &s2, &f2) != 4) continue;
+            u32 l = fstart + (u32)((m * 60 + s2) * 75 + f2);
+            if (i == 0) nt[cur].idx0 = l;
+            else if (i == 1) { nt[cur].idx1 = l; if (nt[cur].idx0 == ~0u) nt[cur].idx0 = l; }
+        }
+    }
+    fclose(c);
+    for (int t = 0; ok && t < ntr; t++) if (nt[t].idx1 == ~0u) ok = 0;
+    if (!ok || !nn || !ntr) { for (int i = 0; i < nn; i++) fclose(ns[i].f); return 0; }
+    for (int i = 0; i < nsegs; i++) fclose(segs[i].f);
+    memcpy(segs, ns, sizeof ns); nsegs = nn; bin_sectors = total;
+    memcpy(tracks, nt, sizeof nt); ntracks = ntr;
+    return 1;
+}
+
+/* A CloneCD .ccd beside a single .img: [TRACK n] sections with MODE=0 for audio and INDEX 0= / INDEX 1= sector numbers. */
+static int load_ccd(const char *ccd) {
+    FILE *c = fopen(ccd, "r");
+    if (!c) return 0;
+    char line[256]; Track nt[99]; int ntr = 0, cur = -1;
+    memset(nt, 0, sizeof nt);
+    while (fgets(line, sizeof line, c)) {
+        int n; u32 v;
+        if (sscanf(line, "[TRACK %d]", &n) == 1 && n >= 1 && n <= 99) { cur = n - 1; if (n > ntr) ntr = n; nt[cur].idx0 = nt[cur].idx1 = ~0u; nt[cur].audio = 0; }
+        else if (cur < 0) continue;
+        else if (sscanf(line, "MODE=%u", &v) == 1) nt[cur].audio = v == 0;
+        else if (sscanf(line, "INDEX 0=%u", &v) == 1) nt[cur].idx0 = v;
+        else if (sscanf(line, "INDEX 1=%u", &v) == 1) { nt[cur].idx1 = v; if (nt[cur].idx0 == ~0u) nt[cur].idx0 = v; }
+    }
+    fclose(c);
+    for (int t = 0; t < ntr; t++) if (nt[t].idx1 == ~0u) return 0;
+    if (!ntr) return 0;
+    /* CloneCD lists INDEX 0 only where it pleases (N2O: track 2 has one, tracks 3 to 11 not), yet the disc has a 2-second
+       pregap before each of them. The subchannel file (.sub, 96 bytes a sector, Q at byte 12) has it: the sectors before
+       INDEX 1 whose Q gives the track's own number. A game that seeks a little before a track (GetTD gives whole seconds)
+       is then in that track already, as on a real drive, and autopause does not end the play at once. */
+    char subp[1024]; snprintf(subp, sizeof subp, "%.*s.sub", (int)(strlen(ccd) - 4), ccd);
+    FILE *sf = fopen(subp, "rb");
+    for (int t = 1; sf && t < ntr; t++) {
+        if (nt[t].idx0 != nt[t].idx1) continue;
+        u32 lo = nt[t].idx1 > 300 ? nt[t].idx1 - 300 : 0, prev = nt[t - 1].idx1;
+        if (lo <= prev) lo = prev + 1;
+        for (u32 k = lo; k < nt[t].idx1; k++) {
+            u8 q[12];
+            if (fseek(sf, (long)k * 96 + 12, SEEK_SET) || fread(q, 1, 12, sf) != 12) break;
+            if ((q[0] & 15) == 1 && q[1] == bcd(t + 1) && q[2] == 0) { nt[t].idx0 = k; break; }
+        }
+    }
+    if (sf) fclose(sf);
+    memcpy(tracks, nt, sizeof nt); ntracks = ntr;
+    return 1;
+}
+
+/* the track list for the image the player named: its .cue, or the .ccd with the same name as the .img or .bin */
+void cd_load_toc(const char *arg) {
+    int ok = 0;
+    if (ends_with(arg, ".cue")) ok = load_cue(arg);
+    else if (ends_with(arg, ".img") || ends_with(arg, ".bin")) {
+        char ccd[1024]; snprintf(ccd, sizeof ccd, "%.*s.ccd", (int)(strlen(arg) - 4), arg);
+        ok = load_ccd(ccd);
+    }
+    fprintf(stderr, "[cd] %d track%s, %u sectors in %d file%s%s\n", ntracks, ntracks == 1 ? "" : "s", bin_sectors,
+            nsegs, nsegs == 1 ? "" : "s", ok ? "" : " (no track list found: one data track)");
 }

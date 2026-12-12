@@ -106,7 +106,7 @@ static void consider(const char *n) {
         if (!n_cue++) snprintf(lone_cue, sizeof lone_cue, "%s", n);
         /* of several with the serial, the first by name: the same pick whatever order the folder lists them in */
         if (has_text(n, GAME_SERIAL) && (!by_serial[0] || strcmp(n, by_serial) < 0)) snprintf(by_serial, sizeof by_serial, "%s", n);
-    } else if (has_ext(n, ".bin") && !n_bin++) snprintf(lone_bin, sizeof lone_bin, "%s", n);
+    } else if ((has_ext(n, ".bin") || has_ext(n, ".img")) && !n_bin++) snprintf(lone_bin, sizeof lone_bin, "%s", n);
 }
 #ifdef _WIN32
 #include <io.h>
@@ -175,7 +175,7 @@ static int run(int argc, char **argv) {
     if (!img) host_fatal("Pass the path to your " GAME_NAME " (" GAME_SERIAL ") .cue or .bin,\n"
                          "or place it next to the executable: game.cue, or the only .cue there.");
     char bin[1024]; resolve_image(img, bin, sizeof bin); fix_case(bin, sizeof bin);
-    cd_init(bin);
+    cd_init(bin); cd_load_toc(img);   /* the track list: CD audio tracks are the music */
 
     u32 lba, size;
     if (!iso_find_root(GAME_EXE, &lba, &size)) host_fatal(GAME_EXE " not found on disc: wrong game or region? This build is for " GAME_NAME " (" GAME_SERIAL ").");

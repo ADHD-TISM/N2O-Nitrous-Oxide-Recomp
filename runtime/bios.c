@@ -43,22 +43,25 @@ static Event ev[NEV];
 #define EV_ENABLED 0x2000
 #define EV_READY 0x4000
 
-static void call_guest(u32 fn, u32 a0) {
+static void call_guest2(u32 fn, u32 a0, u32 a1) {
     CPU save = cpu;
-    A0 = a0;
+    A0 = a0; A1 = a1;
     psx_call(fn);
     u32 v0 = V0;
     u64 cyc = cpu.cycles, ne = cpu.next_event;
     cpu = save; cpu.cycles = cyc; cpu.next_event = ne;
     V0 = v0;
 }
+static void call_guest(u32 fn, u32 a0) { call_guest2(fn, a0, 0); }
 
 static void deliver_event(u32 cls, u32 spec) {
     for (int i = 0; i < NEV; i++) {
         Event *e = &ev[i];
         if (e->status != EV_ENABLED || e->cls != cls || e->spec != spec) continue;
         if (e->mode == 0x2000) e->status = EV_READY;
-        else if (e->mode == 0x1000 && e->func) call_guest(e->func, 0);
+        /* the BIOS calls the handler with DeliverEvent's arguments still in a0 and a1: N2O's CD audio handler checks
+           that a0 is the CD-ROM class (0xf0000003) before it starts the next track */
+        else if (e->mode == 0x1000 && e->func) call_guest2(e->func, cls, spec);
     }
 }
 static void undeliver_event(u32 cls, u32 spec) {

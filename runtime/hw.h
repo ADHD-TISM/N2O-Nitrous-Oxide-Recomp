@@ -41,7 +41,7 @@ int gpu_gl_scale(void);            /* the scale when the graphics card holds the
 void gpu_set_scale(void);           /* apply g_gpu_scale (safe at any time) */
 const u16 *gpu_hires(int *scale);   /* high-resolution copy of VRAM, NULL at scale 1 */
 
-void cd_init(const char *bin_path);
+void cd_init(const char *bin_path); void cd_load_toc(const char *image_arg);
 u8 cd_read_reg(u32 r);
 void cd_write_reg(u32 r, u8 v);
 void cd_event(void);
