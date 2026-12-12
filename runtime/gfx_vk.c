@@ -125,9 +125,13 @@ static int make_picture(int w, int h) {   /* an image for the CPU picture (0x00R
     return 1;
 picture_failed:
     free_picture();
-    if (fsr_ok) {
-        disable_fsr();
-        return make_picture(w, h);
+    if (fsr_ok) {   /* without SAMPLED it may be made: then FSR and sharp bilinear cannot read it. Out of memory fails
+                       again, and they stay on for the smaller picture the host asks for next */
+        fsr_ok = 0;
+        int r = make_picture(w, h);
+        fsr_ok = 1;
+        if (r) disable_fsr();
+        return r;
     }
     return 0;
 }
@@ -545,7 +549,7 @@ static void vk_present(const GfxFrame *f) {
         fprintf(stderr, "[video] Vulkan present mode: %s (vsync %s)\n", pmode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" :
                 pmode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo", f->vsync ? "on" : "off");
     }
-    if (f->fb_w != pic_w || f->fb_h != pic_h) { if (!make_picture(f->fb_w, f->fb_h)) { free_picture(); return; } }
+    if (f->fb_w != pic_w || f->fb_h != pic_h) { if (!make_picture(f->fb_w, f->fb_h)) { free_picture(); gfx_picture_failed_w = f->fb_w; gfx_picture_failed_h = f->fb_h; return; } }
     /* the picture is placed like the OpenGL one: its offset from the bottom is (ch - h) / 2, so from the top it is the rest */
     int w = f->w < (int)sext.width ? f->w : (int)sext.width, h = f->h < (int)sext.height ? f->h : (int)sext.height;
     int x0 = ((int)sext.width - w) / 2, y0 = (int)sext.height - h - ((int)sext.height - h) / 2;

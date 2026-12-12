@@ -40,5 +40,7 @@ extern int gfx_vk_need_renderer;      /* host_init sets it before the Vulkan bac
 extern int gfx_vk_no_software;        /* and this one when a Vulkan device that draws on the CPU is not wanted (renderer = auto) */
 extern int gfx_vk_vsync_at_start;     /* and this one to the vsync setting, so the first swapchain already has its present mode */
 extern int gfx_max_picture;          /* the widest or tallest picture the backend can show (a texture or image limit); set by its init */
+extern int gfx_picture_failed_w, gfx_picture_failed_h;   /* set by a backend that could not make room for a picture of this size
+                                        (out of memory): the host shows a picture at least that big a scale lower (host_common.c present) */
 extern const GfxBackend *gfx;        /* the backend in use; the software one until host_init has chosen */
 #endif

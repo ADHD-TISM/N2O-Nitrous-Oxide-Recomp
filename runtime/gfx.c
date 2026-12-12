@@ -28,3 +28,4 @@ const GfxBackend gfx_soft_backend = {
 };
 const GfxBackend *gfx = &gfx_soft_backend;
 int gfx_max_picture = 1 << 20;   /* the software stretch has no limit of its own */
+int gfx_picture_failed_w, gfx_picture_failed_h;

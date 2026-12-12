@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+int gfx_max_picture = 1 << 20, gfx_picture_failed_w, gfx_picture_failed_h;   /* gfx.c defines these in the game; this test links without it */
 #include "hw.h"
 #include "host.h"
 #include "gfx.h"
