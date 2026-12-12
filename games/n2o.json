@@ -1,0 +1,21 @@
+{
+  "id": "n2o",
+  "name": "N2O: Nitrous Oxide",
+  "serial": "SLUS-00637",
+  "exe": "SLUS_006.37",
+  "programs": {
+    "n2o": "N2O.EXE",
+    "new": "NEW.EXE"
+  },
+  "fullcost": {
+    "new": [
+      "8002dda8",
+      "8002dde4"
+    ],
+    "n2o": [
+      "8007cdb8",
+      "8007cdf4"
+    ]
+  },
+  "extras": "games/n2o"
+}
