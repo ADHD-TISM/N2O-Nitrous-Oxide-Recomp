@@ -1,0 +1,41 @@
+# N2O: Nitrous Oxide — PC recompilation
+
+A static recompilation of **N2O: Nitrous Oxide** (PlayStation, USA, SLUS-00637) to native PC code.
+The game's MIPS code is translated to C and built together with a small runtime that stands in for the
+PlayStation's hardware. It is built from the runtime of the
+[Dave Mirra Freestyle BMX recompilation](https://github.com/ADHD-TISM/Dave-Mirra-Recomp).
+
+**No game data is in this repository.** You need your own copy of the game: the translated code is made on your
+PC, from your disc image.
+
+## Status
+
+Early. In scripted test runs: intro movie, menus, one-player races, both two-player modes, tutorial, credits,
+high scores, options, CD music (every track, one after another) and memory card saves all work. It has not had
+much play by hand yet. See [NOTES.md](NOTES.md) for what is checked and what is open.
+
+## Disc image
+
+- A `.cue` with its `.bin` tracks (one file per track, as most dumps are, or one file), or
+- a CloneCD image (`.img` with its `.ccd` and `.sub` beside it).
+
+The music is on the disc's CD audio tracks: an image with the data track only plays silent races.
+
+## Building by hand (Windows)
+
+Needs Python 3, CMake and a MinGW gcc (for example WinLibs).
+
+```
+python -I tools/extract_iso.py "N2O (Track 01).bin" ../disc      (the data track: the .bin of track 1, or the .img)
+python -I tools/regen.py --game n2o ../disc gen
+cmake -S . -B build -G "MinGW Makefiles"
+cmake --build build -j 16
+build/n2orecomp.exe "path/to/N2O.cue"
+```
+
+Settings are in `n2orecomp.ini` in the working folder (written on the first start), or `--set name=value`.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). `third_party/` keeps its own licences.
+N2O: Nitrous Oxide is © 1998 Gremlin Interactive / Fox Interactive. This project is not affiliated with them.
