@@ -49,7 +49,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = "ADHD-TISM/N2O-Nitrous-Oxide-Recomp"   # the project's source and its version tags, for every package of the launcher
-LAUNCHER_VERSION = "2"
+LAUNCHER_VERSION = "3"
 # The packages of this launcher, one RecompLauncher entry each: (the launcher's name in its window, header and dialogs;
 # the games it offers, None for all; the repo its releases are on). launcher/release.sh packs one in (PRODUCT=<id>,
 # product.txt); run from source, or packed without one, it is the first. N2O has one package (this launcher came from
@@ -1819,8 +1819,9 @@ SETTINGS = [
      "vulkan = Vulkan first (falls back to OpenGL); gl = OpenGL"),
     ("gpu_gl", "Video", "Draw 2x / 4x on the graphics card (early prototype)", "bool", B01, "0",
      "1 = at scale 2 or 4 the graphics card draws the picture instead of the processor (early prototype)"),
-    ("filter", "Video", "Picture filter", "choice", ["nearest", "smooth"], "nearest",
-     "How the picture is enlarged to the window: nearest = sharp pixels, smooth = blended (F7)"),
+    ("filter", "Video", "Picture filter", "choice", ["nearest", "smooth", "sharp_bilinear"], "nearest",
+     "How the picture is enlarged to the window: nearest = sharp pixels, smooth = blended, "
+     "sharp_bilinear = sharp pixels with blended edges, even at sizes that are not whole multiples (F7)"),
     ("aspect", "Video", "Aspect ratio", "choice", ["4:3", "stretch"], "4:3",
      "4:3 = console shape with black bars, stretch = fill the window (F8)"),
     ("integer_scale", "Video", "Whole-number scaling only", "bool", B01, "0",

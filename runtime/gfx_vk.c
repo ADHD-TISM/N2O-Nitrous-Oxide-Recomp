@@ -40,10 +40,13 @@ static VkImage pic; static VkDeviceMemory pic_mem; static VkImageView pic_view; 
 static VkBuffer stage; static VkDeviceMemory stage_mem; static void *stage_map; /* ... and where it is copied from */
 static VkBuffer rb; static VkDeviceMemory rb_mem; static void *rb_map; static size_t rb_size;   /* the window read-back (--shot-window) */
 static uint32_t *grab; static int grab_w, grab_h, grab_ok;
-/* FSR: two passes. fsr_possible: the device lets the swapchain image be drawn into; fsr_ok: the pipelines were made. */
-static int fsr_possible, fsr_ok;
+/* FSR: two passes. fsr_possible: the device lets the swapchain image be drawn into; fsr_ok: drawing into it works (the
+   sampler, descriptors, render passes and views FSR and sharp bilinear share, and at least one of their pipelines);
+   fsr_broken: FSR's own pieces failed (its pipelines or its target), which leaves sharp bilinear usable. */
+static int fsr_possible, fsr_ok, fsr_broken;
 static VkRenderPass rp_a, rp_b; static VkSampler samp; static VkDescriptorSetLayout dsl; static VkDescriptorPool dpool; static VkDescriptorSet dset[2];
 static VkPipelineLayout playout; static VkPipeline pipe_easu, pipe_rcas;
+static VkPipeline pipe_sb;   /* sharp bilinear (filter 2): one pass into the window, from the picture through dset[0]; made with FSR's pieces */
 static VkImage fimg; static VkDeviceMemory fimg_mem; static VkImageView fview; static VkFramebuffer ffb; static int fimg_w, fimg_h;   /* EASU's output */
 static VkImageView sview[MAX_IMAGES]; static VkFramebuffer sfb[MAX_IMAGES];                                                    /* RCAS draws into these */
 typedef struct { float in[2], out[2], origin[2], con; } FsrPush;
@@ -51,7 +54,7 @@ _Static_assert(sizeof(FsrPush) == 28, "FSR push constant layout");
 
 static void disable_fsr(void) {
     fsr_ok = 0;
-    fprintf(stderr, "[video] Vulkan: FSR is unavailable; using the plain blit\n");
+    fprintf(stderr, "[video] Vulkan: FSR and sharp bilinear are unavailable; using the plain blit\n");
 }
 
 static int load_funcs(VkInstance i) {
@@ -244,14 +247,15 @@ static void teardown(void) {
     if (vkc.dev) {
         if (pipe_easu) vkDestroyPipeline(vkc.dev, pipe_easu, NULL);
         if (pipe_rcas) vkDestroyPipeline(vkc.dev, pipe_rcas, NULL);
+        if (pipe_sb) vkDestroyPipeline(vkc.dev, pipe_sb, NULL);
         if (playout) vkDestroyPipelineLayout(vkc.dev, playout, NULL);
         if (dpool) vkDestroyDescriptorPool(vkc.dev, dpool, NULL);
         if (dsl) vkDestroyDescriptorSetLayout(vkc.dev, dsl, NULL);
         if (samp) vkDestroySampler(vkc.dev, samp, NULL);
         if (rp_a) vkDestroyRenderPass(vkc.dev, rp_a, NULL);
         if (rp_b) vkDestroyRenderPass(vkc.dev, rp_b, NULL);
-        pipe_easu = pipe_rcas = VK_NULL_HANDLE; playout = VK_NULL_HANDLE; dpool = VK_NULL_HANDLE; dsl = VK_NULL_HANDLE;
-        samp = VK_NULL_HANDLE; rp_a = rp_b = VK_NULL_HANDLE; fsr_ok = 0;
+        pipe_easu = pipe_rcas = pipe_sb = VK_NULL_HANDLE; playout = VK_NULL_HANDLE; dpool = VK_NULL_HANDLE; dsl = VK_NULL_HANDLE;
+        samp = VK_NULL_HANDLE; rp_a = rp_b = VK_NULL_HANDLE; fsr_ok = fsr_broken = 0;
     }
     if (vkc.dev && fence) vkDestroyFence(vkc.dev, fence, NULL);
     if (vkc.dev && acq) vkDestroySemaphore(vkc.dev, acq, NULL);
@@ -400,12 +404,17 @@ static int fsr_setup(void) {
     rp_a = make_pass(VK_FORMAT_B8G8R8A8_UNORM, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0);
     rp_b = make_pass(sfmt, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 1);
     VkShaderModule vs = vk_make_module(spv_fullscreen_vert, sizeof spv_fullscreen_vert / 4), fe = vk_make_module(spv_fsr_easu_frag, sizeof spv_fsr_easu_frag / 4),
-                   fr = vk_make_module(spv_fsr_rcas_frag, sizeof spv_fsr_rcas_frag / 4);
+                   fr = vk_make_module(spv_fsr_rcas_frag, sizeof spv_fsr_rcas_frag / 4),
+                   fs = vk_make_module(spv_sharp_bilinear_frag, sizeof spv_sharp_bilinear_frag / 4);
     if (rp_a && rp_b && vs && fe && fr) { pipe_easu = make_pipeline(vs, fe, rp_a); pipe_rcas = make_pipeline(vs, fr, rp_b); }
+    if (rp_b && vs && fs) pipe_sb = make_pipeline(vs, fs, rp_b);
+    if (!pipe_sb) fprintf(stderr, "[video] Vulkan: the sharp bilinear filter is unavailable; using smooth\n");
+    if (!(pipe_easu && pipe_rcas)) { fsr_broken = 1; fprintf(stderr, "[video] Vulkan: FSR is unavailable\n"); }
+    if (fs) vkDestroyShaderModule(vkc.dev, fs, NULL);
     if (vs) vkDestroyShaderModule(vkc.dev, vs, NULL);
     if (fe) vkDestroyShaderModule(vkc.dev, fe, NULL);
     if (fr) vkDestroyShaderModule(vkc.dev, fr, NULL);
-    return pipe_easu && pipe_rcas;
+    return (pipe_easu && pipe_rcas) || pipe_sb;
 }
 
 /* DMRECOMP_VK_VALIDATE=1: ask for Khronos's validation layer (and the debug messenger that prints what it finds). Read once, here. */
@@ -539,13 +548,14 @@ static void vk_present(const GfxFrame *f) {
     /* the picture is placed like the OpenGL one: its offset from the bottom is (ch - h) / 2, so from the top it is the rest */
     int w = f->w < (int)sext.width ? f->w : (int)sext.width, h = f->h < (int)sext.height ? f->h : (int)sext.height;
     int x0 = ((int)sext.width - w) / 2, y0 = (int)sext.height - h - ((int)sext.height - h) / 2;
-    int fsr = fsr_ok && f->upscale && f->w > f->fb_w && f->h > f->fb_h
+    int fsr = fsr_ok && !fsr_broken && f->upscale && f->w > f->fb_w && f->h > f->fb_h
         && w == f->w && h == f->h;
     if (fsr && (fimg_w != w || fimg_h != h) && !make_fsr_target(w, h)) {
         free_fsr_target();
-        disable_fsr();
+        fsr_broken = 1; fprintf(stderr, "[video] Vulkan: no memory for FSR's picture; FSR is off\n");
         fsr = 0;
     }
+    int sb = !fsr && fsr_ok && pipe_sb && f->filter == 2;   /* sharp bilinear: drawn like RCAS, straight from the picture */
     if (f->on_gpu) gvk_flush();   /* the renderer's queued drawing goes to the queue before this frame's commands */
     vkWaitForFences(vkc.dev, 1, &fence, VK_TRUE, UINT64_MAX);
     if (!f->on_gpu) memcpy(stage_map, f->fb, (size_t)f->fb_w * f->fb_h * 4);
@@ -595,6 +605,21 @@ static void vk_present(const GfxFrame *f) {
         vkCmdSetViewport(cb, 0, 1, &vq); vkCmdSetScissor(cb, 0, 1, &sq);
         vkCmdDraw(cb, 3, 1, 0, 0);
         vkCmdEndRenderPass(cb);   /* the image is left in TRANSFER_SRC */
+    } else if (sb) {
+        barrier(pic, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, XFER, FRAG);
+        FsrPush pc = { .in = { (float)pic_w, (float)pic_h }, .out = { (float)w, (float)h }, .origin = { (float)x0, (float)y0 }, .con = 0 };
+        VkClearValue black = { .color = { .float32 = { 0, 0, 0, 1 } } };
+        VkRect2D full = { { 0, 0 }, sext };
+        VkRenderPassBeginInfo rbj = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp_b, .framebuffer = sfb[idx], .renderArea = full,
+                                      .clearValueCount = 1, .pClearValues = &black };
+        vkCmdBeginRenderPass(cb, &rbj, VK_SUBPASS_CONTENTS_INLINE);   /* the picture into the window; the rest stays black */
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_sb);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, playout, 0, 1, &dset[0], 0, NULL);
+        vkCmdPushConstants(cb, playout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
+        VkViewport vq = { (float)x0, (float)y0, (float)w, (float)h, 0, 1 }; VkRect2D sq = { { x0, y0 }, { (uint32_t)w, (uint32_t)h } };
+        vkCmdSetViewport(cb, 0, 1, &vq); vkCmdSetScissor(cb, 0, 1, &sq);
+        vkCmdDraw(cb, 3, 1, 0, 0);
+        vkCmdEndRenderPass(cb);   /* the image is left in TRANSFER_SRC */
     } else {
         barrier(pic, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, XFER, XFER);
         barrier(si, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT, XFER, XFER);   /* the acquire semaphore waits at XFER */
@@ -617,7 +642,7 @@ static void vk_present(const GfxFrame *f) {
     }
     VkAccessFlags present_access = VK_ACCESS_TRANSFER_READ_BIT;
     VkPipelineStageFlags present_stage = XFER;
-    if (fsr) {
+    if (fsr || sb) {
         present_access |= VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         present_stage |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     }

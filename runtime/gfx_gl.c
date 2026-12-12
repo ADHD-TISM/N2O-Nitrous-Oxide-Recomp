@@ -211,6 +211,24 @@ static int fsr_present(const GfxFrame *f) {
     glBindTexture(GL_TEXTURE_2D, gl_tex);
     return 1;
 }
+/* Sharp bilinear: each picture pixel is enlarged by the whole-number factor that fits (at least 1), sharp, and only the
+   band where two pixels meet is blended, so pixels keep one size at any window size. Same sums as the Vulkan shader
+   runtime/shaders/sharp_bilinear.frag; the four texels are fetched and blended here, so no linear sampler is needed. */
+static const char *const sb_src =
+"#version 330 core\n"
+"in vec2 uv; uniform sampler2D tex; uniform vec2 inSize; uniform vec2 outSize; out vec4 fragColor;\n"
+"vec3 px(ivec2 p) { return texelFetch(tex, clamp(p, ivec2(0), ivec2(inSize) - 1), 0).rgb; }\n"
+"void main() {\n"
+"  vec2 t = uv * inSize;\n"
+"  vec2 sc = max(floor(outSize / inSize), vec2(1.0));\n"
+"  vec2 r = 0.5 - 0.5 / sc;\n"
+"  vec2 d = fract(t) - 0.5;\n"
+"  vec2 c = floor(t) + (d - clamp(d, -r, r)) * sc;\n"   /* the texel-centre position to blend at */
+"  vec2 i = floor(c); vec2 a = c - i; ivec2 b = ivec2(i);\n"
+"  fragColor = vec4(mix(mix(px(b), px(b + ivec2(1, 0)), a.x), mix(px(b + ivec2(0, 1)), px(b + ivec2(1, 1)), a.x), a.y), 1.0);\n"
+"}\n";
+static GLuint sb_prog; static int sb_state;   /* 0 untried, 1 ready, -1 unavailable */
+
 static void gl_setup(void) {
     glGenTextures(1, &gl_tex); glBindTexture(GL_TEXTURE_2D, gl_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);   /* clamp to edge */
@@ -244,6 +262,28 @@ static void gl_present(const GfxFrame *f) {
         gl_tw = fb_w; gl_th = fb_h;
     } else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, fb_w, fb_h, 0x80E1, GL_UNSIGNED_BYTE, f->fb);
     if (f->upscale && fsr_present(f)) { grab_and_swap(cw, ch, f->grab); return; }
+    if (f->filter == 2 && sb_state == 0) {
+        int ok = LOADGL(p_UseProgram, "glUseProgram") && LOADGL(p_GetUniformLocation, "glGetUniformLocation")
+              && LOADGL(p_Uniform1i, "glUniform1i") && LOADGL(p_Uniform2f, "glUniform2f");
+        sb_prog = ok ? gls_program(gls_vs_plain, sb_src, "sharp bilinear") : 0; sb_state = sb_prog ? 1 : -1;
+        if (sb_state < 0) fprintf(stderr, "[video] sharp bilinear filter unavailable; using smooth\n");
+    }
+    if (f->filter == 2 && sb_state > 0) {
+        /* a texture whose filter asks for mipmaps it lacks is incomplete, and texelFetch reads black from it */
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        p_UseProgram(sb_prog);
+        p_Uniform1i(p_GetUniformLocation(sb_prog, "tex"), 0);
+        p_Uniform2f(p_GetUniformLocation(sb_prog, "inSize"), (float)fb_w, (float)fb_h);
+        p_Uniform2f(p_GetUniformLocation(sb_prog, "outSize"), (float)w, (float)h);
+        /* placed on whole window pixels as Vulkan places it ((cw - w) / 2 from the left, (ch - h) / 2 from the bottom),
+           so the shader's pixel centres, and its sharp and blended bands, fall where Vulkan's do */
+        glViewport((cw - w) / 2, (ch - h) / 2, w, h);
+        gls_quad(-1, 1, 1, -1, 0, 0, 1, 1);
+        glViewport(0, 0, cw, ch);
+        p_UseProgram(0);
+        grab_and_swap(cw, ch, f->grab);
+        return;
+    }
     int flt = f->filter ? GL_LINEAR : GL_NEAREST;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, flt); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, flt);
     float qx = (float)w / (float)cw, qy = (float)h / (float)ch;

@@ -139,7 +139,7 @@ static int menu_wide_at(void) {   /* which of the shapes is set; -1 for one type
 static const char *menu_value(int item, int ini) {
     switch (item) {
     case MI_SCALE: return g_gpu_scale == 1 ? (ini ? "1" : "1x") : g_gpu_scale == 2 ? (ini ? "2" : "2x") : (ini ? "4" : "4x");   /* short: the label is long */
-    case MI_FILTER: return g_filter ? "smooth" : ini ? "nearest" : "sharp";
+    case MI_FILTER: return g_filter == 2 ? (ini ? "sharp_bilinear" : "crisp")   /* sharp bilinear; short: the label is long */ : g_filter ? "smooth" : ini ? "nearest" : "sharp";
     case MI_ASPECT: return g_aspect ? "stretch" : "4:3";
     case MI_FSR: return g_upscale ? (ini ? "fsr" : "on") : "off";
     case MI_WIDE: { int i = menu_wide_at(); return i < 0 ? "custom" : menu_wide[i].name; }
@@ -222,7 +222,7 @@ static void menu_change(int item, int dir) {   /* dir: +1 the next value, -1 the
         int at = g_gpu_scale == 1 ? 0 : g_gpu_scale == 2 ? 1 : 2;
         at = (at + dir + 3) % 3; g_gpu_scale = 1 << at; gpu_set_scale(); break;
     }
-    case MI_FILTER: g_filter = !g_filter; break;
+    case MI_FILTER: g_filter = (g_filter + dir + 3) % 3; break;
     case MI_ASPECT: g_aspect = !g_aspect; break;
     case MI_FSR: g_upscale = !g_upscale; break;
     case MI_WIDE: {

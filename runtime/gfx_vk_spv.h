@@ -9,4 +9,5 @@ extern const uint32_t spv_fullscreen_vert[284];
 extern const uint32_t spv_gpu_copy_frag[188];
 extern const uint32_t spv_gpu_decode_frag[2951];
 extern const uint32_t spv_gpu_draw_vert[468];
+extern const uint32_t spv_sharp_bilinear_frag[844];
 #endif

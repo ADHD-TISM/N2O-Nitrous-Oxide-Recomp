@@ -161,7 +161,7 @@
       "label": "Picture filter",
       "in": "args",
       "group": "Picture",
-      "help": "How the picture is enlarged to the window.",
+      "help": "How the picture is enlarged to the window. Sharp bilinear keeps pixels sharp and even at any window size, blending only where two pixels meet.",
       "choices": [
         {
           "label": "Game's option",
@@ -179,6 +179,13 @@
           "args": [
             "--set",
             "filter=smooth"
+          ]
+        },
+        {
+          "label": "Sharp bilinear",
+          "args": [
+            "--set",
+            "filter=sharp_bilinear"
           ]
         }
       ]
