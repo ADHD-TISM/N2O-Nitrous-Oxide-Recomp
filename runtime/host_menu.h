@@ -138,7 +138,11 @@ static int menu_wide_at(void) {   /* which of the shapes is set; -1 for one type
 /* the entry's value as shown, and (ini) as the settings file spells it; "" for an entry without a value */
 static const char *menu_value(int item, int ini) {
     switch (item) {
-    case MI_SCALE: return g_gpu_scale == 1 ? (ini ? "1" : "1x") : g_gpu_scale == 2 ? (ini ? "2" : "2x") : (ini ? "4" : "4x");   /* short: the label is long */
+    case MI_SCALE: {   /* short: the label is long (match the window shows as "fit") */
+        static const char *const shown[9] = { "fit", "1x", "2x", "", "4x", "", "", "", "8x" }, *const file[9] = { "match", "1", "2", "", "4", "", "", "", "8" };
+        int s = g_scale_set >= 0 && g_scale_set <= 8 ? g_scale_set : 1;
+        return ini ? file[s] : shown[s];
+    }
     case MI_FILTER: return g_filter == 2 ? (ini ? "sharp_bilinear" : "crisp")   /* sharp bilinear; short: the label is long */ : g_filter ? "smooth" : ini ? "nearest" : "sharp";
     case MI_ASPECT: return g_aspect ? "stretch" : "4:3";
     case MI_FSR: return g_upscale ? (ini ? "fsr" : "on") : "off";
@@ -171,7 +175,7 @@ static const char *const menu_ini[MI_COUNT] = { [MI_SCALE] = "scale", [MI_FILTER
    menu does not show are not touched. Each one that changes is applied as its own entry would and saved at once. */
 typedef struct { int scale, filter, aspect, upscale, full, volume, rumble; double wide; int vsync; } MenuSet;
 static void menu_get(MenuSet *s) {
-    s->scale = g_gpu_scale; s->filter = g_filter; s->aspect = g_aspect; s->upscale = g_upscale; s->full = g_fullscreen;
+    s->scale = g_scale_set; s->filter = g_filter; s->aspect = g_aspect; s->upscale = g_upscale; s->full = g_fullscreen;
     s->volume = g_volume; s->rumble = g_rumble; s->wide = ws_ratio; s->vsync = g_vsync;
 }
 static const MenuSet menu_defaults = { 1, 0, 0, 0, 0, 100, 1, 0, 0 };
@@ -192,7 +196,7 @@ static int menu_put(const MenuSet *s) {   /* -> how many settings changed */
     MenuSet now; menu_get(&now);
     int n = 0;
 #define MENU_PUT(field, item, apply) if (now.field != s->field) { apply; config_store(menu_ini[item], menu_value(item, 1)); n++; }
-    MENU_PUT(scale, MI_SCALE, (g_gpu_scale = s->scale, gpu_set_scale()))
+    MENU_PUT(scale, MI_SCALE, scale_choose(s->scale))
     MENU_PUT(filter, MI_FILTER, g_filter = s->filter)
     MENU_PUT(aspect, MI_ASPECT, g_aspect = s->aspect)
     MENU_PUT(upscale, MI_FSR, g_upscale = s->upscale)
@@ -219,8 +223,9 @@ static char menu_note[64];   /* a line under the entries after Undo or Reset, un
 static void menu_change(int item, int dir) {   /* dir: +1 the next value, -1 the one before */
     switch (item) {
     case MI_SCALE: {
-        int at = g_gpu_scale == 1 ? 0 : g_gpu_scale == 2 ? 1 : 2;
-        at = (at + dir + 3) % 3; g_gpu_scale = 1 << at; gpu_set_scale(); break;
+        static const int order[5] = { 1, 2, 4, 8, 0 };   /* 0 = match the window */
+        int at = 0; while (at < 4 && order[at] != g_scale_set) at++;
+        scale_choose(order[(at + dir + 5) % 5]); break;
     }
     case MI_FILTER: g_filter = (g_filter + dir + 3) % 3; break;
     case MI_ASPECT: g_aspect = !g_aspect; break;
@@ -497,7 +502,8 @@ static void menu_run(unsigned frame, const char *test) {
     if (!menu_bg || !menu_px) return;
     host_pad_rumble(0, 0, 0); host_pad_rumble(1, 0, 0);
     menu_capture = 1; present(); menu_capture = 0;   /* fb now holds the game's picture, also when the graphics card drew it */
-    for (int y = 0; y < MENU_H; y++) for (int x = 0; x < MENU_W; x++)
+    if (present_skipped) memset(menu_bg, 0, (size_t)MENU_W * MENU_H * 4);   /* no room for that picture: a black backdrop */
+    else for (int y = 0; y < MENU_H; y++) for (int x = 0; x < MENU_W; x++)
         menu_bg[y * MENU_W + x] = (fb[(y * fb_h / MENU_H) * fb_w + x * fb_w / MENU_W] >> 2) & 0x3f3f3fu;
     int sel = MI_RESUME, page = 0, quit = 0;
     MenuSet opened; menu_get(&opened);   /* what Undo changes goes back to */

@@ -23,7 +23,7 @@ u16 vram[512 * 1024];
    textures, palettes and read-backs use. With a scale above 1, hv is a second
    copy at that multiple: polygons are rasterised into it again at the higher
    resolution, everything else is written as blocks, and the display shows it. */
-int g_gpu_scale = 1;          /* 1, 2 or 4 */
+int g_gpu_scale = 1;          /* 1, 2, 4 or 8 */
 int g_gpu_gl;                 /* 1 = at 2x / 4x, let the graphics card draw the picture (gpu_gl.c; early prototype) */
 static int glmode;            /* it is doing so now: hv is not used, the picture is a texture */
 static u16 *hv; static int hv_scale;
@@ -31,12 +31,13 @@ static u16 *hv; static int hv_scale;
 #define HV(x, y) hv[(size_t)((y) & (512 * HS - 1)) * (size_t)(1024 * HS) + (size_t)((x) & (1024 * HS - 1))]
 static void hi_flush(void);
 static void gl_mask_sync(void);
+int g_gpu_scale_now(void) { return hv_scale; }   /* the scale really in use (less than asked when hv could not be made) */
 const u16 *gpu_hires(int *scale) { hi_flush(); *scale = HS; return HS > 1 ? hv : NULL; }
 /* the scale when the graphics card holds the picture, else 0 (everything queued is drawn first) */
 int gpu_gl_scale(void) { if (!glmode) return 0; hi_flush(); return HS; }
 /* apply g_gpu_scale; the high-resolution copy starts as the console picture enlarged */
 void gpu_set_scale(void) {
-    int s = (g_gpu_scale == 2 || g_gpu_scale == 4) ? g_gpu_scale : 1;
+    int s = (g_gpu_scale == 2 || g_gpu_scale == 4 || g_gpu_scale == 8) ? g_gpu_scale : 1;
     if (s == hv_scale) return;
     hi_flush();
     free(hv); hv = NULL; hv_scale = 1; glmode = 0;
@@ -51,7 +52,9 @@ void gpu_set_scale(void) {
         return;
     }
     hv = malloc((size_t)1024 * s * 512 * s * sizeof *hv);
-    if (!hv) return;
+    if (!hv) {   /* hv_scale stays 1: g_gpu_scale_now says so, and g_gpu_scale too (also when called at start-up) */
+        fprintf(stderr, "[gpu] no memory for the %dx picture; using 1x\n", s); g_gpu_scale = 1; return;
+    }
     hv_scale = s;
     for (int y = 0; y < 512 * s; y++) for (int x = 0; x < 1024 * s; x++) HV(x, y) = VR(x / s, y / s);
 }

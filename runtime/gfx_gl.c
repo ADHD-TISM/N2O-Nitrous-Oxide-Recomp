@@ -302,6 +302,7 @@ static int gfx_gl_init(int w, int h, const char *title) {
         return 0;
     }
     gl_setup();
+    { GLint m = 0; glGetIntegerv(0x0D33 /* GL_MAX_TEXTURE_SIZE */, &m); gfx_max_picture = m > 0 ? m : 4096; }
     plat_surface_show();
     return 1;
 }

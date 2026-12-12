@@ -7,6 +7,7 @@
 
 static int soft_init(int w, int h, const char *title) {
     if (!plat_surface_open(PLAT_SURF_SOFT, w, h, title)) return 0;
+    gfx_max_picture = 1 << 20;   /* a hardware backend that was tried first may have set its own limit */
     plat_surface_show();
     return 1;
 }
@@ -26,3 +27,4 @@ const GfxBackend gfx_soft_backend = {
     .r_dirty = soft_r_dirty, .r_flush = soft_r_flush, .r_read = soft_r_read
 };
 const GfxBackend *gfx = &gfx_soft_backend;
+int gfx_max_picture = 1 << 20;   /* the software stretch has no limit of its own */

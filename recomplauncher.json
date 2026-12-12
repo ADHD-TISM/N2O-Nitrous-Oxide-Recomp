@@ -79,7 +79,7 @@
       "label": "Internal resolution",
       "in": "args",
       "group": "Picture",
-      "help": "How sharp the 3D is drawn. 1x is the PlayStation's own.",
+      "help": "How sharp the 3D is drawn. 1x is the PlayStation's own. Match the window draws it as sharp as the window shows it. The processor draws it: 8x needs a fast one.",
       "choices": [
         {
           "label": "Game's option",
@@ -104,6 +104,20 @@
           "args": [
             "--set",
             "scale=4"
+          ]
+        },
+        {
+          "label": "8x",
+          "args": [
+            "--set",
+            "scale=8"
+          ]
+        },
+        {
+          "label": "Match the window",
+          "args": [
+            "--set",
+            "scale=match"
           ]
         }
       ]

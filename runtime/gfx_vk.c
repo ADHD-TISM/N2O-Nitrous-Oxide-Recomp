@@ -320,6 +320,7 @@ static int pick_device(void) {
         int score = pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
         if (score > best) {
             best = score; vkc.phys = pd[d]; best_q = (uint32_t)fam; best_fmt = fmt;
+            gfx_max_picture = (int)pr.limits.maxImageDimension2D;
             fsr_possible = can_draw;
             blit_linear = (pp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
             /* the game paces itself: without vsync it does not wait for the monitor if that can be avoided (vk_pmode) */

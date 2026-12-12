@@ -40,6 +40,7 @@ static double thread_mcycles(void) {   /* here: ms the thread ran, which is exac
 #endif
 
 static u32 *fb; static int fb_w = 640, fb_h = 480;
+static size_t fb_cap;               /* fb's size in pixels */
 static double last_frame;   /* ms */
 static int turbo;
 int g_turbo, g_auto_start;   /* test aids: --turbo, --auto-start N */
@@ -83,6 +84,26 @@ static int key(int k) { return k && !test_nopad && plat_key(k); }
    the console picture; F6/F7/F8/F11 change the display while playing. */
 int g_fullscreen, g_integer_scale, g_filter, g_aspect;   /* filter: 0 nearest, 1 smooth, 2 sharp bilinear; aspect: 0 = 4:3, 1 = stretch */
 int g_scale_auto = 1;   /* step the internal resolution down when the machine cannot keep up */
+/* the scale setting: 1, 2, 4 or 8, or 0 = match the window (present() then picks the smallest scale whose picture is at
+   least as tall as the picture in the window, at most scale_cap). g_gpu_scale is the scale in use. */
+int g_scale_set = 1;
+static int scale_cap = 8;   /* match: lowered by scale_auto (or a failed allocation) when the machine cannot take more; kept all session */
+static int match_fresh = 1, match_want, match_n, match_next;   /* match: see present() */
+static void show_settings(void);
+static int present_skipped, present_extra;   /* present_extra: a second present of the same frame (a screenshot's) */   /* the last present() drew nothing (no room for its picture): fb is not this frame's */
+/* use scale s (1, 2, 4 or 8). gpu.c may get less (no memory for the high-resolution copy): then that is the most this
+   session gets, for match (scale_cap) and for a fixed setting, which then shows the scale in use */
+static void scale_apply(int s) {
+    g_gpu_scale = s; gpu_set_scale();
+    int got = g_gpu_scale_now();
+    if (got < s) {
+        g_gpu_scale = got;
+        if (scale_cap > got) scale_cap = got;
+        if (g_scale_set) g_scale_set = got;
+        fprintf(stderr, "[scale] %dx could not be set up; using %dx\n", s, got);
+    }
+    show_settings();
+}
 int g_renderer = 2;                                       /* 0 = gl, 1 = vulkan, 2 = auto (default): see host_init; a backend that cannot start falls back */
 int g_upscale, g_fsr_sharp = 80;                          /* upscale: 0 = plain, 1 = FSR 1; sharpness 0..100 */
 int g_vsync;                                              /* 1 = frames wait for the monitor's refresh (no tearing); 0 = shown at once, as before */
@@ -167,7 +188,12 @@ static char *trim(char *s) {
 }
 /* one "name = value" setting; returns 0 when the name or value is not understood */
 int host_set_option(const char *name, const char *val) {
-    if (!_stricmp(name, "scale")) { int v = atoi(val); if (v != 1 && v != 2 && v != 4) return 0; g_gpu_scale = v; return 1; }
+    if (!_stricmp(name, "scale")) {
+        if (!_stricmp(val, "match")) { g_scale_set = 0; match_fresh = 1; return 1; }
+        int v = atoi(val);   /* as before: text after the number is ignored */
+        if (v != 1 && v != 2 && v != 4 && v != 8) return 0;
+        g_scale_set = g_gpu_scale = v; return 1;
+    }
     if (!_stricmp(name, "renderer")) { if (!_stricmp(val, "gl")) g_renderer = 0; else if (!_stricmp(val, "vulkan")) g_renderer = 1; else if (!_stricmp(val, "auto")) g_renderer = 2; else return 0; return 1; }
     if (!_stricmp(name, "gpu_gl")) { g_gpu_gl = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "scale_auto")) { g_scale_auto = atoi(val) != 0; return 1; }
@@ -310,7 +336,7 @@ static int config_clamp(const char *name, const char *val, char *out, size_t n) 
     }
     if (!_stricmp(name, "scale")) {
         if (e == val || *e) return 0;
-        snprintf(out, n, "%d", v < 2 ? 1 : v < 3 ? 2 : 4); return 1;
+        snprintf(out, n, "%d", v < 2 ? 1 : v < 3 ? 2 : v < 6 ? 4 : 8); return 1;
     }
     if (!_stricmp(name, "window_size") || !_stricmp(name, "fullscreen_size")) {
         int a, b; char tail;
@@ -328,14 +354,15 @@ static void config_write_default(const char *path) {
                "# Layout version of this file: the game updates it, leave it as it is\n"
                "config_version = %d\n\n", CONFIG_VERSION);
     fprintf(f,
-               "# Internal 3D resolution: 1 = original, 2 or 4 = sharper (F6 cycles while playing)\n"
+               "# Internal 3D resolution: 1 = original, 2, 4 or 8 = sharper, match = as sharp as the window shows it\n"
+               "# (F6 cycles while playing)\n"
                "scale = 1\n"
-               "# 1 = drop to a lower scale by itself when the game cannot hold full speed at 2 or 4\n"
+               "# 1 = drop to a lower scale by itself when the game cannot hold full speed at 2 or more\n"
                "scale_auto = 1\n"
                "# Graphics API that shows the picture: gl = OpenGL, vulkan = Vulkan first (falls back to OpenGL),\n"
                "# auto = Vulkan when it can do everything asked (with gpu_gl = 1 that includes drawing on the graphics card), else OpenGL\n"
                "renderer = auto\n"
-               "# 1 = at scale 2 or 4, draw the picture on the graphics card instead of the processor (early prototype)\n"
+               "# 1 = at scale 2 or more, draw the picture on the graphics card instead of the processor (early prototype)\n"
                "gpu_gl = 0\n"
                "# How the picture is enlarged to the window: nearest = sharp pixels, smooth = blended,\n"
                "# sharp_bilinear = sharp pixels with blended edges, even at sizes that are not whole multiples (F7)\n"
@@ -645,15 +672,25 @@ void host_audio_push(const s16 *lr, int frames) {
 static void set_fullscreen(int on) { plat_set_fullscreen(on, fs_w, fs_h); g_fullscreen = on; }
 static void show_settings(void) {
     char t[160];
-    snprintf(t, sizeof t, GAME_NAME " (static recomp) - %dx resolution, %s, %s%s",
-             g_gpu_scale, g_filter == 2 ? "sharp bilinear" : g_filter ? "smooth" : "sharp", g_aspect ? "stretched" : "4:3", g_upscale ? ", FSR" : "");
+    snprintf(t, sizeof t, GAME_NAME " (static recomp) - %dx resolution%s, %s, %s%s",
+             g_gpu_scale, g_scale_set ? "" : " (match)", g_filter == 2 ? "sharp bilinear" : g_filter ? "smooth" : "sharp", g_aspect ? "stretched" : "4:3", g_upscale ? ", FSR" : "");
     if (ws_ratio > 0) { char *e = t + strlen(t); snprintf(e, sizeof t - (size_t)(e - t), ", widescreen %.2f:1", ws_ratio); }
     plat_set_title(t);
+}
+/* a new scale setting (1, 2, 4, 8, or 0 = match the window), from F6 or the menu */
+static void scale_choose(int s) {
+    g_scale_set = s; match_fresh = 1;
+    match_next = match_n = 0;
+    if (s) scale_apply(s);   /* match: present() picks the scale at once */
 }
 void host_hotkey(int which) {
     switch (which) {
     case HOT_FULLSCREEN: set_fullscreen(!g_fullscreen); return;
-    case HOT_SCALE: g_gpu_scale = g_gpu_scale == 1 ? 2 : g_gpu_scale == 2 ? 4 : 1; gpu_set_scale(); break;
+    case HOT_SCALE: {   /* 1, 2, 4, 8, match; a scale above what this session could set up is passed over */
+        int s = g_scale_set;
+        do s = s == 1 ? 2 : s == 2 ? 4 : s == 4 ? 8 : s == 8 ? 0 : 1; while (s > scale_cap);
+        scale_choose(s); break;
+    }
     case HOT_FILTER: g_filter = (g_filter + 1) % 3; break;   /* nearest, smooth, sharp bilinear */
     case HOT_ASPECT: g_aspect = !g_aspect; break;
     case HOT_WIDE: ws_ratio = ws_ratio == 0 ? 16.0 / 9 : ws_ratio < 2 ? 21.0 / 9 : ws_ratio < 3 ? 32.0 / 9 : 0; break;   /* off, 16:9, 21:9, 32:9 */
@@ -718,7 +755,8 @@ void host_init(void) {
     pads_need_focus = getenv("RECOMPLAUNCHER_MODE") != NULL;
     log_input = getenv("DM_LOG_INPUT") != NULL;
     last_frame = plat_now_ms();
-    fb = calloc((size_t)1024 * 4 * 512 * 4, 4);   /* room for the largest internal resolution */
+    fb_cap = (size_t)1024 * 4 * 512 * 4;   /* room for a picture up to 4x; 8x makes it larger when it needs it (fb_room) */
+    fb = calloc(fb_cap, 4);
     /* the graphics backend is chosen once, here. renderer = gl: OpenGL, else the software stretch. renderer = vulkan: Vulkan
        first, whatever it can do there (without its GPU renderer the CPU draws the picture). renderer = auto: Vulkan when it can
        do all that is asked, which with gpu_gl = 1 includes the GPU renderer, and when its device is not one that draws on the CPU;
@@ -743,12 +781,37 @@ void host_init(void) {
 
 extern int g_shot_every;
 static int want_grab;               /* --shot-window: the next frame shown is also copied out of the window */
+static int fb_room(size_t n) {      /* -> 1 when fb holds n pixels (it grows for 8x pictures; it never shrinks) */
+    if (n <= fb_cap) return 1;
+    u32 *nf = realloc(fb, n * 4);
+    if (!nf) { fprintf(stderr, "[video] no memory for a %zu-pixel picture\n", n); return 0; }
+    fb = nf; fb_cap = n; return 1;
+}
 
 static void present(void) {
     DisplayArea d; gpu_display_area(&d);
+    if (match_next && !(d.enabled && d.depth24)) {   /* match: the scale chosen at the end of an earlier frame, applied before
+                                                        this one is built (kept waiting while a 24-bit movie is shown) */
+        if (!g_scale_set && match_next != g_gpu_scale && match_next <= scale_cap) { scale_apply(match_next); gpu_display_area(&d); }
+        match_next = 0;
+    }
     int fb_on_gpu = 0, gpu_box[4] = { 0, 0, 0, 0 };   /* fb_on_gpu: the picture is on the graphics card (gpu_gl), in this console-pixel box */
     int gls = (d.enabled && !d.depth24 && gfx->hw) ? gpu_gl_scale() : 0;
     int hs = 1; const u16 *hv = gls ? NULL : gpu_hires(&hs);
+    {   /* room for the picture: fb holds it (on the GPU path only when it is read back), and the backend can show it */
+        int s = (!d.enabled || d.depth24) ? 1 : gls ? gls : hs;   /* a movie or a blank screen is shown at 1x whatever the scale */
+        int need_fb = !gls || g_shot_every || menu_capture;
+        int ok = (!need_fb || fb_room((size_t)d.w * d.h * s * s)) && d.w * s <= gfx_max_picture && d.h * s <= gfx_max_picture;
+        if (!ok && s > 1) {   /* one step down, for good: no memory, or a picture wider than the backend can show */
+            if (scale_cap > s / 2) scale_cap = s / 2;
+            if (g_scale_set) g_scale_set = s / 2;
+            fprintf(stderr, "[scale] a %dx%d picture at %dx cannot be shown here; using %dx\n", d.w, d.h, s, s / 2);
+            scale_apply(s / 2);
+            present_skipped = 1;
+            return;
+        }
+    }
+    present_skipped = 0;
     fb_w = d.w; fb_h = d.h;
     if (!d.enabled) memset(fb, 0, (size_t)fb_w * fb_h * 4);
     else if (gls) {
@@ -807,6 +870,18 @@ static void present(void) {
         if (g_integer_scale && h >= 240) { h -= h % 240; w = (int)(h * ar); }
     }
     if (cw <= 0 || ch <= 0) return;
+    /* match: the smallest scale whose picture is at least as tall as the one shown. Not decided on a 24-bit picture (a
+       movie, shown from vram at 1x whatever the scale). A change waits for 30 frames that agree, so a picture that
+       alternates between two heights does not rebuild the high-resolution copy each frame; the first choice after the
+       setting is made is taken at once. Applied at the start of the next present, before that frame is built. */
+    if (!g_scale_set && d.enabled && !d.depth24 && d.h > 0 && !want_grab && !present_extra) {   /* a screenshot's extra present does not count */
+        int s = 1;
+        while (s < scale_cap && d.h * s < h) s *= 2;
+        if (s == g_gpu_scale) match_n = 0, match_fresh = 0;
+        else if (match_fresh) match_next = s, match_fresh = 0;
+        else if (s != match_want) match_want = s, match_n = 1;
+        else if (++match_n >= 30) match_next = s, match_n = 0;
+    }
     GfxFrame f;
     f.fb = fb; f.fb_w = fb_w; f.fb_h = fb_h;
     f.on_gpu = fb_on_gpu; for (int i = 0; i < 4; i++) f.box[i] = gpu_box[i];
@@ -831,14 +906,15 @@ static void png_chunk(FILE *f, const char *t, const u8 *d, u32 n) {
     u8 cb[4] = { (u8)(c >> 24), (u8)(c >> 16), (u8)(c >> 8), (u8)c }; fwrite(cb, 1, 4, f);
 }
 static void save_png(const char *path) {
-    int w = fb_w, h = fb_h;
-    const u32 *src = fb;
+    int w = 0, h = 0;
+    const u32 *src = NULL;
     if (g_shot_window && gfx->hw) {   /* what is actually put in the window, not the internal picture */
         int gw, gh; const u32 *gp;
         want_grab = 1; present(); want_grab = 0;
         if ((gp = gfx->grab(&gw, &gh)) != NULL) { src = gp; w = gw; h = gh; }
     }
-    if (src == fb) { w = fb_w; h = fb_h; }
+    if (!src) { src = fb; w = fb_w; h = fb_h; }   /* read after present(): it may have moved fb (fb_room) */
+    if (src == fb && present_skipped) { fprintf(stderr, "[shot] %s: this frame was not drawn; skipped\n", path); return; }
     u32 raw = (u32)(w * 3 + 1) * h;
     u8 *z = malloc(raw + (raw / 65535 + 1) * 5 + 16), *o = z;
     u8 *img = malloc(raw), *q = img;
@@ -1026,7 +1102,8 @@ void host_frame(void) {
     if (!turbo || (++skip & 7) == 0) present();
     if (g_shot_every && frame_no % (unsigned)g_shot_every == 0) {
         char name[64]; snprintf(name, sizeof name, "shot_%05u.png", frame_no);
-        present(); save_png(name);   /* present first: fb holds this frame even in fast-forward */
+        present_extra = 1; present(); present_extra = 0;   /* present first: fb holds this frame even in fast-forward */
+        save_png(name);
     }
     plat_pump();
     poll_input();
@@ -1044,7 +1121,7 @@ void host_frame(void) {
     for (int first = 1;; first = 0) {
         now = plat_now_ms();
         double el = now - last_frame;
-        if (first) {   /* no time left over: this frame ran late. Half of 120 frames late at scale 2 or 4 means the CPU is too slow for it. */
+        if (first) {   /* no time left over: this frame ran late. Half of 120 frames late at scale 2 or more means the CPU is too slow for it. */
             static int late, seen, last_scale;
             if (g_gpu_scale != last_scale) { last_scale = g_gpu_scale; late = seen = 0; }   /* F6 or an earlier drop: count afresh */
             if (g_vsync) late = 0;   /* late frames counted before vsync was turned on do not count either */
@@ -1053,7 +1130,10 @@ void host_frame(void) {
             if (g_gpu_scale > 1 && !g_vsync && el > target + target / 8) late++;
             if (g_gpu_scale > 1 && ++seen == 120) {
                 if (g_scale_auto && g_gpu_scale > 1 && late >= 60) {
-                    g_gpu_scale = g_gpu_scale == 4 ? 2 : 1; gpu_set_scale(); show_settings();
+                    int s = g_gpu_scale / 2;
+                    if (g_scale_set) g_scale_set = s; else if (scale_cap > s) scale_cap = s;   /* match keeps matching, up to this */
+                    match_next = match_n = 0;   /* a larger scale match had chosen is dropped too */
+                    scale_apply(s);
                     fprintf(stderr, "[scale] could not hold full speed; internal resolution lowered to %dx (scale_auto = 0 turns this off)\n", g_gpu_scale);
                 }
                 late = seen = 0;

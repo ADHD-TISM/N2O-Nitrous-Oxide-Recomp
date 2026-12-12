@@ -39,5 +39,6 @@ extern const GfxBackend gfx_gl_backend, gfx_vk_backend, gfx_soft_backend;
 extern int gfx_vk_need_renderer;      /* host_init sets it before the Vulkan backend's init when Vulkan is only wanted if it can run the GPU renderer too */
 extern int gfx_vk_no_software;        /* and this one when a Vulkan device that draws on the CPU is not wanted (renderer = auto) */
 extern int gfx_vk_vsync_at_start;     /* and this one to the vsync setting, so the first swapchain already has its present mode */
+extern int gfx_max_picture;          /* the widest or tallest picture the backend can show (a texture or image limit); set by its init */
 extern const GfxBackend *gfx;        /* the backend in use; the software one until host_init has chosen */
 #endif
