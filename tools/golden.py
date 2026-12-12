@@ -2,13 +2,13 @@
 """Golden-image regression check: run fixed input scripts, save chosen frames, and compare them with frames
 recorded earlier from a known-good build.
 
-usage: python tools/golden.py record|check [options] <absolute path to image.cue>
+usage: python tools/golden.py record|check [options] <absolute path to the disc image (.cue, .img or .bin)>
 
   record          run every scenario and keep its frames as the goldens (replaces earlier goldens)
   check           run every scenario and compare its frames with the goldens; exit code 1 if any differ
 Options:
-  --exe FILE      the game to run (default: build/dmrecomp.exe, or build/dmrecomp elsewhere)
-  --game ID       the game it is (dmbmx or maxremix): needed with --exe. Default: the one gen/game.h names.
+  --exe FILE      the game to run (default: build/<n2orecomp or dmrecomp>.exe, without .exe elsewhere)
+  --game ID       the game it is (dmbmx, maxremix or n2o): needed with --exe. Default: the one gen/game.h names.
   --renderer R    gl, vulkan or auto (default auto). Goldens are kept per renderer. A renderer that cannot start
                   falls back to another, and the run does not show it: check the game's log when recording.
   --window        compare the picture put in the window (--shot-window) instead of the internal picture.
@@ -33,7 +33,7 @@ of the new frame and a picture with the differing pixels in red). Both are under
 the frames are pictures of the game and are not committed.
 
 Runs are repeatable: each starts in an empty folder (default settings, a blank memory card), fast-forward on,
-sound off, internal scale fixed at 1x and its automatic stepping off. Pads, mouse buttons and keys are not read
+sound off, internal scale fixed at 1x (unless the scenario sets another) and its automatic stepping off. Pads, mouse buttons and keys are not read
 (DMRECOMP_GFX_TEST=nopad): each run's window comes to the front, and typing into it would change the ride.
 """
 import functools, json, math, os, shutil, struct, subprocess, sys, tempfile, zlib
@@ -47,13 +47,28 @@ ROUTE = '760:se,790:x,1100:x,1350:x,1600:x,1900:x,2300:x,2600:x,2900:x,3200:x,35
 RIDE = ','.join(['%d:x' % f for f in (5000, 5300, 5600)] +
                 ['%d:%s' % (6000 + 20 * i, k) for i, k in enumerate((['u'] * 8 + ['l', 'u', 'r', 'u', 'x']) * 8)])
 # name -> input script, frames to keep, frame the game is closed on (through the menu: Exit game), extra settings
-SCENARIOS = {
+DM_SCENARIOS = {
     'boot':       dict(script='', shots=[300, 600, 900], end=1000, set=[]),
     'menus':      dict(script=ROUTE, shots=[1200, 1800, 2400, 3000, 3600], end=3700, set=[]),
     'ride':       dict(script=ROUTE + ',' + RIDE, shots=[4800, 6000, 7200, 8100], end=8200, set=[]),
     'ride-16x9':  dict(script=ROUTE + ',' + RIDE, shots=[6000, 8100], end=8200, set=['widescreen=16:9']),
     'ride-32x9':  dict(script=ROUTE + ',' + RIDE, shots=[6000, 8100], end=8200, set=['widescreen=32:9'], window='2560x720'),
 }
+# N2O from a blank card, intros played (skip_intro=never): FOX, The Crystal Method, the title; then the attract demo,
+# the main menu, player select, level select and the first race (the help boxes and the run to game over, near frame 12000).
+# Frames read off a run of v0.1.2 with a shot every 500 frames; v0.1.2 gives the same pictures at these frames.
+N2O_ROUTE = '3600:x,4300:x,4800:x,5300:x,5800:x,6300:x,7500:x,9000:x'
+N2O_SCENARIOS = {
+    'boot':       dict(script='', shots=[500, 1500, 2000], end=2600, set=['skip_intro=never']),
+    'menus':      dict(script='3600:x,4300:x,4800:x', shots=[4000, 4500, 5000], end=5200, set=['skip_intro=never']),
+    'race':       dict(script=N2O_ROUTE, shots=[6000, 7500, 9000, 10500, 11500], end=11600, set=['skip_intro=never']),
+    'race-16x9':  dict(script=N2O_ROUTE, shots=[6000, 10500], end=10600, set=['skip_intro=never', 'widescreen=16:9']),
+    'race-21x9':  dict(script=N2O_ROUTE, shots=[6000, 10500], end=10600, set=['skip_intro=never', 'widescreen=21:9'], window='2520x1080'),
+    # the upscaled picture: 4x internal, vertex precision at its default (on)
+    'race-4x':    dict(script=N2O_ROUTE, shots=[6000, 10500], end=10600, set=['skip_intro=never', 'scale=4']),
+}
+SCENARIOS_BY_GAME = {'dmbmx': DM_SCENARIOS, 'maxremix': DM_SCENARIOS, 'n2o': N2O_SCENARIOS}
+EXE_NAME = {'dmbmx': 'dmrecomp', 'maxremix': 'dmrecomp', 'n2o': 'n2orecomp'}
 EXIT_KEYS = 'ux'   # the overlay menu's Exit game entry: the last, one up from Resume (see host_menu.h, --menu-at)
 
 
@@ -62,7 +77,7 @@ def game_id():
         for l in open(os.path.join(ROOT, 'gen', 'game.h')):
             if l.startswith('#define GAME_ID'): return l.split('"')[1]
     except OSError: pass
-    return 'dmbmx'
+    return None   # no gen/: --game says which game
 
 
 def read_png(path):
@@ -208,17 +223,19 @@ def main(argv):
     if len(pos) != 2 or pos[0] not in ('record', 'check'):
         print(__doc__); return 2
     mode, cue = pos
-    # absolute: the game runs from an empty temporary folder, where a relative --exe would not be found
-    exe = os.path.abspath(opts['exe'] or os.path.join(ROOT, 'build', 'dmrecomp.exe' if os.name == 'nt' else 'dmrecomp'))
-    if not os.path.isabs(cue) or not os.path.exists(cue): print('give the absolute path of the .cue'); return 2
-    if not os.path.exists(exe): print('no game at %s: build it first or give --exe' % exe); return 2
     # an --exe from elsewhere (a launcher build of another game) may not be the game gen/game.h names: its goldens
     # must not land on that game's, so it says which game it is
     if opts['exe'] and not opts['game']:
-        print('with --exe, give --game too (dmbmx or maxremix): the goldens are kept per game'); return 2
+        print('with --exe, give --game too (dmbmx, maxremix or n2o): the goldens are kept per game'); return 2
     gid = opts['game'] or game_id()
-    if gid not in ('dmbmx', 'maxremix'):   # it becomes a folder name, and check deletes a folder under it
-        print('--game must be dmbmx or maxremix, not %r' % gid); return 2
+    if not gid: print('gen/game.h not found: give --game (dmbmx, maxremix or n2o)'); return 2
+    if gid not in SCENARIOS_BY_GAME:   # it becomes a folder name, and check deletes a folder under it
+        print('--game must be dmbmx, maxremix or n2o, not %r' % gid); return 2
+    SCENARIOS = SCENARIOS_BY_GAME[gid]
+    # absolute: the game runs from an empty temporary folder, where a relative --exe would not be found
+    exe = os.path.abspath(opts['exe'] or os.path.join(ROOT, 'build', EXE_NAME.get(gid, 'dmrecomp') + ('.exe' if os.name == 'nt' else '')))
+    if not os.path.isabs(cue) or not os.path.exists(cue): print('give the absolute path of the disc image'); return 2
+    if not os.path.exists(exe): print('no game at %s: build it first or give --exe' % exe); return 2
     kind = opts['renderer'] + ('-window' if opts['window'] else '')
     gold_root = os.path.join(RUN, 'golden', gid, kind)
     diff_root = os.path.join(RUN, 'golden-diff', gid, kind)
