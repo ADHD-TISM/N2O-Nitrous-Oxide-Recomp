@@ -8,14 +8,20 @@
     "new": "NEW.EXE"
   },
   "fullcost": {
+    "main": [
+      "8001a59c"
+    ],
     "new": [
       "8002dda8",
-      "8002dde4"
+      "8002dde4",
+      "80027184"
     ],
     "n2o": [
       "8007cdb8",
-      "8007cdf4"
+      "8007cdf4",
+      "80071f34"
     ]
   },
-  "extras": "games/n2o"
+  "extras": "games/n2o",
+  "fullcost_note": "VSync wait loops (main 8001a59c, new 80027184, n2o 80071f34) and the pad driver with its delay loop: they count loop turns, so the CPU assist must not halve their cost"
 }

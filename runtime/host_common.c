@@ -599,9 +599,9 @@ static void poll_input(void) {
     if (g_auto_start && (!script_n || input_frame < script[0].frame) &&
         input_frame % (unsigned)g_auto_start < 4) b[0] |= 1 << 3;
     for (int i = 0; i < script_n; i++)
-        if (input_frame >= script[i].frame && input_frame < script[i].frame + 6) {
-            b[0] |= script[i].mask;
-            if (g_player2 == 2) b[1] |= script[i].mask;   /* test mode: player 2 presses the same buttons */
+        if (input_frame >= script[i].frame && input_frame < script[i].frame + script[i].hold) {
+            if (script[i].player != 2) b[0] |= script[i].mask;
+            if (script[i].player == 2 || (script[i].player == 0 && g_player2 == 2)) b[1] |= script[i].mask;   /* test mode: player 2 presses the same buttons */
         }
     if (g_turbo) turbo = 1;
     pad_state[0] = (u16)~b[0]; pad_state[1] = (u16)~b[1];
