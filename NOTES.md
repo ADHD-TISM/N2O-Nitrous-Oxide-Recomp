@@ -67,4 +67,10 @@ view credits, tutorial.
 - After the Codex review (2026-12-11): fixed track 10 cut short, cue PREGAP at a file start, Play overwriting an
   unread data sector, report timing, .cue file-name case on Linux, skipped tracks in a table, holds over 255 frames.
   The PREGAP and file-case paths were not run (no such image at hand).
-- No launcher / packaging / RecompLauncher entry yet; no GitHub repo.
+- Launcher (2026-12-11): launcher/ from dmrecomp 8440012, one package n2o; Windows zip packed with
+  `python -I launcher/mkrelease.py n2o <tag> <out> --python-dir <pinned embeddable Python 3.12.8>` (files from
+  git HEAD). Checked from the unpacked zip with the compiler and project placed by hand: prepare from the CloneCD .img
+  (77 files, about 10 s), run as RecompLauncher starts it (python/N2O Nitrous Oxide.exe), game closes when it ends.
+  Not checked: a fresh setup that downloads the compiler and the project from a GitHub tag; RecompLauncher itself;
+  a .cue or .chd through the launcher; Linux packages (need WSL, build_exe.sh).
+- Repo: github.com/ADHD-TISM/N2O-Nitrous-Oxide-Recomp (public, created 2026-12-11).

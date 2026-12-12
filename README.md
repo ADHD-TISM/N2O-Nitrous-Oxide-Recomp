@@ -21,6 +21,21 @@ much play by hand yet. See [NOTES.md](NOTES.md) for what is checked and what is 
 
 The music is on the disc's CD audio tracks: an image with the data track only plays silent races.
 
+## Playing with RecompLauncher (Windows)
+
+1. Download `N2ONitrousOxide-<version>-Windows-x64.zip` from this repo's Releases.
+2. In [RecompLauncher](https://recomplauncher.com), add it as a build, pick your disc image and let it set the game
+   up. Setup downloads a C compiler (about 200 MB) and this project's source, translates the game from your disc
+   and builds it: a few minutes.
+3. Press Play. Saves and settings are under the game's "Saves and settings" folder.
+
+The release has no program of ours: it is the official Windows embeddable Python (its `pythonw.exe` renamed
+`N2O Nitrous Oxide.exe`) running `dmlauncher.py`.
+
+By hand, without RecompLauncher: from the unpacked folder,
+`python\python.exe -I dmlauncher.py prepare --n2o="N2O.cue" --accept-downloads`, then
+`python\python.exe -I dmlauncher.py run --game n2o --disc "N2O.cue"`.
+
 ## Building by hand (Windows)
 
 Needs Python 3, CMake and a MinGW gcc (for example WinLibs).
