@@ -790,7 +790,10 @@ static void present(void) {
     int cw, ch; plat_client_size(&cw, &ch);
     int w = cw, h = ch;
     if (!g_aspect) {
-        double ar = ws_on ? ws_ratio : 4.0 / 3.0;
+        /* the shape the shown picture was drawn in (gpu_kq_at): on the frame widescreen comes on or goes off, the
+           picture on screen is still the one drawn the other way */
+        int gpu_kq_at(int y0, int h); int kq = ws_ratio > 0 ? gpu_kq_at(d.y, d.h) : -1;
+        double ar = kq > 0 ? (4.0 / 3.0) * 65536.0 / kq : ws_on ? ws_ratio : 4.0 / 3.0;
         h = (int)(cw / ar);
         if (h > ch) { h = ch; w = (int)(ch * ar); }
         if (g_integer_scale && h >= 240) { h -= h % 240; w = (int)(h * ar); }
@@ -942,6 +945,7 @@ void host_frame(void) {
     if (t_last_exit != 0) t_guest += t_enter - t_last_exit;
     frame_no++;
     run_frames = frame_no;
+    { extern unsigned gpu_frame; gpu_frame = frame_no; }   /* gpu.c: when each drawing area was last drawn */
     { extern unsigned g_crash_test_frame; if (g_crash_test_frame && frame_no == g_crash_test_frame) { void crash_test(void); crash_test(); } }
     debug_frame(frame_no);
     { void ach_frame(void); ach_frame(); }   /* achievement rules on this frame's memory (nothing without RecompLauncher) */

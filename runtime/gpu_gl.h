@@ -15,6 +15,7 @@ typedef struct {
     int x, y, w, h;                    /* the box; GK_PIX: one pixel; GK_COPY: the destination */
     int sx, sy;                        /* GK_COPY: the source corner */
     int u0, v0, flipx, flipy, r, g, b; /* GK_RECT: first texel, flips, colour */
+    int sq, sql, sqr;                  /* GK_RECT squeezed for widescreen: left and right edge in quarters of a pixel */
     int textured, raw, semi, semimode, dither;
     int tx, ty, depth, cx, cy;         /* texture page corner, 0 = 4-bit, 1 = 8-bit, 2 = 15-bit, palette corner */
     unsigned tw[4];                    /* texture window: mask x, mask y, offset x, offset y */

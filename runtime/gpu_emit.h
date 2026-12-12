@@ -70,7 +70,8 @@ static inline void gv_emit(GpuVerts *g, const GPrim *p, int scale) {
         if (p->flipy) vt += 1.0f - 0.004f;
         ur = p->flipx ? ul - (float)p->w : ul + (float)p->w;
         vb = p->flipy ? vt - (float)p->h : vt + (float)p->h;
-        gv_quad(g, p, fl, p->x * s, p->y * s, (p->x + p->w) * s, (p->y + p->h) * s, (float)p->r, (float)p->g, (float)p->b, ul, vt, ur, vb);
+        float xl = p->sq ? p->sql * 0.25f : (float)p->x, xr = p->sq ? p->sqr * 0.25f : (float)(p->x + p->w);   /* sq: widescreen (cmd_rect) */
+        gv_quad(g, p, fl, xl * s, p->y * s, xr * s, (p->y + p->h) * s, (float)p->r, (float)p->g, (float)p->b, ul, vt, ur, vb);
         break;
     }
     case GK_PIX: case GK_FILL: {

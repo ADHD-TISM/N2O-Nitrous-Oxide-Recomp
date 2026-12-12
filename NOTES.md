@@ -59,14 +59,17 @@ view credits, tutorial.
 - The GTE squeeze from dmrecomp widens the 3D. games/n2o.json adds: `hud_slot` 438 (the race list has 443 slots;
   3D up to 437, the HUD and help box from 438), `menu_backdrop` [10, 16] and `split_4x3`.
 - N2O draws its HUD as sprites, which the runtime did not squeeze (Dave Mirra uses polygons). cmd_rect now squeezes
-  a sprite in the flat part: the workers draw it column by column (rect_run, `sq`), so rows stay exact. Drawn as a
-  quad instead, it gained a stray row under each digit; the quad is kept only for the GL renderer, where it is clean.
+  a sprite in the flat part: the workers draw it column by column (rect_run, `sq`), so rows stay exact (drawn as a
+  quad it gained a stray row under each digit). The GL renderer draws a rectangle with the same edges (gv_emit),
+  which picks the same texels.
+- The window shows each picture in the shape it was drawn in (gpu_kq_at: the squeeze of the drawing area last
+  started in the shown rows), so the frame where widescreen comes on or goes off is not stretched or squeezed.
 - Ship select and level select show a 3D model in the same 443-slot list, with the menu as 1000 sprites in slot 3:
-  16 or more sprites before slot 10 keep the picture 4:3 (mem.c `g_ws_menu`). A race has none there.
+  16 or more sprites drawn before slot 10 (counted in cmd_rect) keep the picture 4:3 (mem.c `g_ws_menu`). A race has none there.
 - Split screen moves the drawing area (GP0 e3 left edge 0 and 256) between frames; with widescreen each view showed
   black gaps where the game leaves out scenery, so it stays 4:3 (`gpu_area_spread`, this frame against the one before).
 - Checked by screenshots: 1P race 16:9 at 1x, 2x (software and GL renderer), 21:9 at 4x; title, main menu, ship and
-  level select, name entry stay 4:3; split screen 4:3. With widescreen off, 15 race pictures match v0.1.0 exactly.
+  level select, name entry stay 4:3; split screen 4:3. With widescreen off, 14 to 15 race pictures match v0.1.0 exactly (after each change).
 - Not checked: by hand; two player (shared screen) in widescreen; 16:10 and 32:9; the game culls objects by its
   own 4:3 view, so enemies may appear late at the far sides (no view-cone hook found for N2O). At 1x the squeezed
   HUD loses pixel columns (as in Dave Mirra); 2x or more is clean.

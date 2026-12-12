@@ -61,7 +61,8 @@ static void dma_run(int ch) {
                backdrop is flat too, in slot 1 (GAME_SKY_SLOT), and gets the same squeeze (ws_sky_left in host_common.c). */
             int slots = 0;
 #ifdef GAME_MENU_SLOT
-            int back_sprites = 0;   /* sprites in the back slots: a menu's backdrop (GAME_MENU_SLOT) */
+            extern int gpu_back, gpu_back_sprites;   /* gpu.c counts the sprites drawn while gpu_back is set */
+            gpu_back_sprites = 0;
 #endif
             for (int guard = 0; guard < 0x100000; guard++) {
                 u32 h = ram32(a);
@@ -70,18 +71,21 @@ static void dma_run(int ch) {
                 gpu_2d = g_ws_kq == 65536 ? 0 : slots == GAME_SKY_SLOT ? 2 : slots >= GAME_HUD_SLOT;   /* 2: the sky (gpu.c) */
 #endif
 #ifdef GAME_MENU_SLOT
-                if ((h >> 24) && slots < GAME_MENU_SLOT && (ram32(a + 4) >> 29) == 3) back_sprites++;   /* GP0 0x60-0x7f: a sprite */
+                gpu_back = slots < GAME_MENU_SLOT;   /* the back slots: a menu's backdrop */
 #endif
                 for (u32 i = 0, c = h >> 24; i < c; i++) gpu_write_gp0(ram32(a + 4 + 4 * i));
                 if (h & 0x800000) break;
                 a = h & 0x1ffffcu;
             }
             gpu_2d = 0;
+#ifdef GAME_MENU_SLOT
+            gpu_back = 0;
+#endif
 #ifdef GAME_HUD_SLOT
             if (slots >= GAME_HUD_SLOT) {
                 gte_sxy_clear();   /* that was the 3D list: the next frame's projections start afresh */
 #ifdef GAME_MENU_SLOT
-                g_ws_menu = back_sprites >= GAME_MENU_SPRITES;
+                g_ws_menu = gpu_back_sprites >= GAME_MENU_SPRITES;
 #endif
             }
 #endif

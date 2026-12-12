@@ -730,6 +730,26 @@ extern int g_ws_kq;
    area moving between two places from one frame to the next, a one-player race always in one (GAME_SPLIT_4X3 in
    host_common.c). Called once a frame: how far it moved over this frame and the one before. */
 static int area_lo = 0x7fffffff, area_hi = -0x7fffffff - 1, prev_lo = 0x7fffffff, prev_hi = -0x7fffffff - 1;
+/* Widescreen and what is shown: the squeeze each part of vram was last drawn with (GP0 e3 starts a drawing area), so
+   the host shows a picture in the shape it was drawn in, not in the shape of the frame being drawn now (gpu_kq_at). */
+static struct { int y; int kq; unsigned frame; } area_kq[4];
+static int area_kq_next;
+unsigned gpu_frame;   /* host_frame counts it */
+static void area_kq_note(int y) {
+    for (int i = 0; i < 4; i++) if (area_kq[i].frame && area_kq[i].y == y) { area_kq[i].kq = g_ws_kq; area_kq[i].frame = gpu_frame; return; }
+    area_kq[area_kq_next].y = y; area_kq[area_kq_next].kq = g_ws_kq; area_kq[area_kq_next].frame = gpu_frame;
+    area_kq_next = (area_kq_next + 1) & 3;
+}
+/* the squeeze of the latest drawing area that starts inside rows y0 to y0 + h - 1 in the last 4 frames; -1 for none */
+int gpu_kq_at(int y0, int h) {
+    int best = -1; unsigned when = 0;
+    for (int i = 0; i < 4; i++)
+        if (area_kq[i].frame && area_kq[i].y >= y0 && area_kq[i].y < y0 + h && gpu_frame - area_kq[i].frame <= 4 && area_kq[i].frame >= when)
+            { best = area_kq[i].kq; when = area_kq[i].frame; }
+    return best;
+}
+/* widescreen menus (mem.c GAME_MENU_SLOT): while gpu_back is set, the sprites drawn are counted */
+int gpu_back, gpu_back_sprites;
 int gpu_area_spread(void) {
     int lo = area_lo < prev_lo ? area_lo : prev_lo, hi = area_hi > prev_hi ? area_hi : prev_hi;
     prev_lo = area_lo; prev_hi = area_hi;
@@ -823,10 +843,12 @@ static void cmd_rect(void) {
     int flipx = (g.texpage >> 12) & 1, flipy = (g.texpage >> 13) & 1;
     u16 flat = shade(r, gg, b, 0, 0, 0);
     DS ds = ds_now();
+    gpu_back_sprites += gpu_back;
     /* Widescreen: a sprite in the flat part of the list (gpu_2d, mem.c) is squeezed like a flat polygon (cmd_polygon),
        towards the middle of the drawing area, so N2O's HUD digits and icons keep their shape. Its rows stay as they
        are; its columns go from sql to sqr, in quarters of a pixel, and rect_run picks for each column of the picture
-       the texel under its middle. Left alone: one that spans nearly the whole width (a fade), and a flipped one. */
+       the texel under its middle; the graphics card draws it as a rectangle with those edges (gv_emit), which samples
+       the same texels. Left alone: one that spans nearly the whole width (a fade), and a flipped one. */
     int sq = 0, sql = 0, sqr = 0;
     if (gpu_2d == 1 && w > 0 && h > 0 && !flipx && !flipy) {
         int wide = g.dx2 - g.dx1 + 1, mid = g.dx1 + wide / 2;
@@ -836,20 +858,6 @@ static void cmd_rect(void) {
             sqr = mid * 4 + (int)(((s64)(x0 + w - mid) * 4 * g_ws_kq + 0x8000) >> 16);
             if (sqr <= sql) return;   /* narrower than a quarter of a pixel: nothing of it is drawn */
         }
-    }
-    if (sq && glmode) {   /* the graphics card: drawn as a quad with the same texels */
-        Vtx v[4];
-        int u0 = (int)(uv & 0xff), v0 = (int)((uv >> 8) & 0xff);
-        for (int i = 0; i < 4; i++) {
-            int p = (i & 1) ? sqr : sql;
-            v[i].x = p >> 2; v[i].fx = p & 3;
-            v[i].y = y0 + ((i & 2) ? h : 0);
-            v[i].u = u0 + ((i & 1) ? w : 0); v[i].v = v0 + ((i & 2) ? h : 0);
-            v[i].r = r; v[i].g = gg; v[i].b = b;
-        }
-        DS nd = ds; nd.dither = 0;   /* a sprite is never dithered; a polygon would be */
-        for (int t = 0; t < 2; t++) draw3(&nd, &v[t], &v[t + 1], &v[t + 2], textured, raw, semi, 0, &ti, semimode, 0);
-        return;
     }
     if (!glmode) {   /* one queued command for the workers (rect_run), into vram and the high-resolution copy */
         int bx0 = sq ? sql >> 2 : x0, bx1 = sq ? (sqr - 1) >> 2 : x0 + w - 1;   /* the columns it covers */
@@ -884,6 +892,19 @@ static void cmd_rect(void) {
     }
     for (int yy = 0; yy < h; yy++) {
         int y = y0 + yy; if (y < g.dy1 || y > g.dy2) continue;
+        if (sq) {   /* the graphics card's console picture, squeezed: the column rule of rect_run, at 1x */
+            for (int x = (sql - 2) >> 2; x <= (sqr + 2) >> 2; x++) {
+                int m = 4 * x + 2;
+                if (m < sql || m >= sqr || x < (int)g.dx1 || x > (int)g.dx2) continue;
+                int xx = (int)((s64)(m - sql) * w / (sqr - sql));
+                if (textured) {
+                    u16 t = texel(&ds, &ti, (int)(uv & 0xff) + xx, (int)((uv >> 8) & 0xff) + yy);
+                    if (!t) continue;
+                    plot1(x, y, raw ? t : modulate(t, r, gg, b, x, y, 0), semi && (t & 0x8000), semimode);
+                } else plot1(x, y, flat, semi, semimode);
+            }
+            continue;
+        }
         for (int xx = 0; xx < w; xx++) {
             int x = x0 + xx; if (x < g.dx1 || x > g.dx2) continue;
             if (textured) {
@@ -899,7 +920,7 @@ static void cmd_rect(void) {
         GPrim p; memset(&p, 0, sizeof p);
         p.kind = GK_RECT; p.x = x0; p.y = y0; p.w = w; p.h = h;
         p.u0 = (int)(uv & 0xff); p.v0 = (int)((uv >> 8) & 0xff); p.flipx = flipx; p.flipy = flipy;
-        p.r = r; p.g = gg; p.b = b;
+        p.r = r; p.g = gg; p.b = b; p.sq = sq; p.sql = sql; p.sqr = sqr;
         p.textured = textured != 0; p.raw = raw != 0; p.semi = semi != 0; p.semimode = semimode;
         p.tx = ti.tx; p.ty = ti.ty; p.depth = ti.depth; p.cx = ti.cx; p.cy = ti.cy;
         p.tw[0] = ds.tw_mask_x; p.tw[1] = ds.tw_mask_y; p.tw[2] = ds.tw_off_x; p.tw[3] = ds.tw_off_y;
@@ -980,7 +1001,7 @@ static void exec_cmd(void) {
     case 0x01: case 0x00: case 0x1f: return;
     case 0xe1: g.texpage = w & 0x3fff; return;
     case 0xe2: g.tw_mask_x = w & 31; g.tw_mask_y = (w >> 5) & 31; g.tw_off_x = (w >> 10) & 31; g.tw_off_y = (w >> 15) & 31; return;
-    case 0xe3: g.dx1 = w & 0x3ff; g.dy1 = (w >> 10) & 0x1ff; if ((int)g.dx1 < area_lo) area_lo = (int)g.dx1; if ((int)g.dx1 > area_hi) area_hi = (int)g.dx1; return;
+    case 0xe3: g.dx1 = w & 0x3ff; g.dy1 = (w >> 10) & 0x1ff; if ((int)g.dx1 < area_lo) area_lo = (int)g.dx1; if ((int)g.dx1 > area_hi) area_hi = (int)g.dx1; area_kq_note((int)g.dy1); return;
     case 0xe4: g.dx2 = w & 0x3ff; g.dy2 = (w >> 10) & 0x1ff; return;
     case 0xe5: g.ox = sx11(w); g.oy = sx11(w >> 11); return;
     case 0xe6: g.set_mask = w & 1; g.check_mask = (w >> 1) & 1; if (glmode) gfx->r_mask(g.set_mask, g.check_mask); return;
