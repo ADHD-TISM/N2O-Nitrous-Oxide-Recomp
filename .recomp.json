@@ -1,0 +1,14 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "N2O: Nitrous Oxide",
+  "wikidata": "Q4044806",
+  "system": "PS1",
+  "type": "recomp",
+  "status": "released",
+  "targets": ["Windows"],
+  "approach": "Static recompilation of the MIPS code to C, built on the player's PC from their own disc",
+  "original": {"region": "USA", "serial": "SLUS-00637"},
+  "launchers": [{"path": "recomplauncher.json"}],
+  "maintainers": [{"name": "ADHD-TISM", "link": "https://github.com/ADHD-TISM"}],
+  "notes": "Early: checked mostly by scripted test runs, little play by hand yet."
+}
