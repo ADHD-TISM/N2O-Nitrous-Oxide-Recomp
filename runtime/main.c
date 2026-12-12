@@ -66,10 +66,10 @@ static void resolve_image(const char *in, char *out, size_t cap) {
 /* File names are case-sensitive outside Windows, and a .cue often spells its .bin differently from
    the file on disk: when the path does not open, look in its folder for the same name in another case. */
 #ifdef _WIN32
-static void fix_case(char *path, size_t cap) { (void)path; (void)cap; }
+void fix_case(char *path, size_t cap) { (void)path; (void)cap; }   /* also used by cdrom.c for the files a .cue names */
 #else
 #include <dirent.h>
-static void fix_case(char *path, size_t cap) {
+void fix_case(char *path, size_t cap) {   /* also used by cdrom.c for the files a .cue names */
     FILE *f = fopen(path, "rb");
     if (f) { fclose(f); return; }
     char dir[1024]; const char *slash = strrchr(path, '/'), *name = slash ? slash + 1 : path;

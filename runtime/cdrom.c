@@ -10,7 +10,8 @@ static Seg segs[100]; static int nsegs;
 static u32 bin_sectors;           /* the whole disc, every file */
 typedef struct { u32 idx0, idx1; int audio; } Track;
 static Track tracks[99]; static int ntracks;   /* tracks[0] is track 1; idx0 = start of the pregap, idx1 = INDEX 01 */
-static int playing, play_track; static unsigned play_n;   /* CD audio (Play): the track it is in, sectors played */
+static int playing, play_track;   /* CD audio (Play): the track it is in */
+static u8 audio_sector[2352];     /* audio has its own buffer: a data sector the game has not fetched yet stays in sector[] */
 
 static u8 idx, ie = 0x1f, ifl;   /* BIOS leaves all CD IRQs enabled */
 static u8 params[16]; static int nparams;
@@ -123,7 +124,8 @@ static int track_at(u32 lba) {   /* index into tracks[] of the track (its pregap
 }
 
 /* One sector of CD audio: 588 stereo samples at 44100 Hz, 75 sectors a second. With the autopause mode bit the drive
-   pauses (INT4) when the track ends; with the report bit it sends its position (INT1) every 10 sectors. */
+   pauses (INT4) when the track ends; with the report bit it sends its position (INT1) for the sectors whose absolute
+   frame is 00, 10, 20 ... (every other one, the 10s, as the position in the track). */
 static void play_sector(void) {
     int t = track_at(cur_lba);
     if (cur_lba >= bin_sectors || ((mode & 0x02) && t != play_track)) {
@@ -132,21 +134,22 @@ static void play_sector(void) {
         return;
     }
     play_track = t;
-    cd_read_sector_raw(cur_lba, sector);
+    const u8 *sector = audio_sector;
+    cd_read_sector_raw(cur_lba, audio_sector);
     s16 lr[588 * 2]; int peak = 0;
     for (int i = 0; i < 588 * 2; i++) {
         lr[i] = (s16)(sector[i * 2] | (sector[i * 2 + 1] << 8));
         int a = lr[i] < 0 ? -lr[i] : lr[i]; if (a > peak) peak = a;
     }
     if (!muted && tracks[t].audio) spu_cd_audio(lr, 588);
-    cur_lba++;
-    if ((mode & 0x04) && ++play_n % 10 == 0 && ifl == 0 && qn == 0) {
-        u32 a = cur_lba + 150, f = a % 75;
-        if ((f / 10) & 1) {   /* every other report gives the position in the track, with bit 7 of the seconds set */
-            u32 r = cur_lba >= tracks[t].idx1 ? cur_lba - tracks[t].idx1 : 0;
-            push(1, 0, 8, stat, bcd(t + 1), cur_lba >= tracks[t].idx1 ? 1 : 0, bcd(r / 4500), bcd((r / 75) % 60) | 0x80, bcd(r % 75), peak & 0xff, peak >> 8);
+    u32 lba = cur_lba++, a = lba + 150, f = a % 75;   /* the sector just played */
+    if ((mode & 0x04) && f % 10 == 0 && ifl == 0 && qn == 0) {
+        int in1 = lba >= tracks[t].idx1;
+        if ((f / 10) & 1) {   /* the position in the track, with bit 7 of the seconds set */
+            u32 r = in1 ? lba - tracks[t].idx1 : tracks[t].idx1 - lba;
+            push(1, 0, 8, stat, bcd(t + 1), in1, bcd(r / 4500), bcd((r / 75) % 60) | 0x80, bcd(r % 75), peak & 0xff, peak >> 8);
         } else
-            push(1, 0, 8, stat, bcd(t + 1), cur_lba >= tracks[t].idx1 ? 1 : 0, bcd(a / 4500), bcd((a / 75) % 60), bcd(f), peak & 0xff, peak >> 8);
+            push(1, 0, 8, stat, bcd(t + 1), in1, bcd(a / 4500), bcd((a / 75) % 60), bcd(f), peak & 0xff, peak >> 8);
     }
     t_read = cpu.cycles + CLOCK_HZ / 75;
 }
@@ -208,7 +211,7 @@ static void command(u8 c) {
         if (t >= 1 && t <= ntracks) { cur_lba = tracks[t - 1].idx1; setloc_pending = 0; }
         else if (setloc_pending) { cur_lba = setloc_lba; setloc_pending = 0; }
         if (g_log_bios) fprintf(stderr, "[cd] play from %u (track %d)\n", cur_lba, track_at(cur_lba) + 1);
-        reading = 0; playing = 1; play_n = 0; play_track = track_at(cur_lba); stat = 0x82;
+        reading = 0; playing = 1; play_track = track_at(cur_lba); stat = 0x82;
         t_read = cpu.cycles + CLOCK_HZ / 75; push(3, D, 1, stat); break;
     }
     case 0x06: start_read(0); push(3, D, 1, stat); break;
@@ -320,26 +323,39 @@ static int load_cue(const char *cue) {
     const char *sl = strrchr(cue, '/'), *bs = strrchr(cue, '\\');
     if (bs > sl) sl = bs;
     if (sl) snprintf(dir, sizeof dir, "%.*s", (int)(sl - cue + 1), cue);
-    Seg ns[100]; int nn = 0; Track nt[99]; int ntr = 0, cur = -1; u32 fstart = 0, total = 0, ok = 1;
+    Seg ns[100]; int nn = 0, file_indexed = 0; Track nt[99]; int ntr = 0, cur = -1; u32 fstart = 0, total = 0, ok = 1;
     memset(nt, 0, sizeof nt);
+    for (int t = 0; t < 99; t++) nt[t].idx0 = nt[t].idx1 = ~0u;   /* a track the sheet skips stays unset, and fails below */
     while (fgets(line, sizeof line, c)) {
         char *p = line; while (*p == ' ' || *p == '\t') p++;
         if (!strncmp(p, "FILE", 4)) {
             char *q1 = strchr(p, '"'), *q2 = q1 ? strchr(q1 + 1, '"') : NULL, path[2048];
             if (!q1 || !q2 || nn >= 100) { ok = 0; break; }
             *q2 = 0; snprintf(path, sizeof path, "%s%s", dir, q1 + 1);
+            { void fix_case(char *path, size_t cap); fix_case(path, sizeof path); }   /* main.c: the name in another letter case */
             FILE *f = fopen(path, "rb");
             if (!f) { fprintf(stderr, "[cd] %s: cannot open %s\n", cue, path); ok = 0; break; }
             fstart = total; ns[nn].f = f; ns[nn].start = total; ns[nn].n = file_sectors(f); total += ns[nn].n; nn++;
+            file_indexed = 0;
         } else if (!strncmp(p, "TRACK", 5)) {
             int n = atoi(p + 5);
             if (n < 1 || n > 99) { ok = 0; break; }
             cur = n - 1; if (n > ntr) ntr = n;
             nt[cur].audio = strstr(p, "AUDIO") != NULL; nt[cur].idx0 = nt[cur].idx1 = ~0u;
+        } else if (!strncmp(p, "PREGAP", 6) && cur >= 0 && nn) {
+            /* silence that is not in the file: the disc has it before this track. Handled where it is in practice, at
+               the start of a file (one file per track): that file, and all after it, move on by the gap. */
+            int m, s2, f2;
+            if (sscanf(p + 6, "%d:%d:%d", &m, &s2, &f2) != 3) continue;
+            u32 gap = (u32)((m * 60 + s2) * 75 + f2);
+            if (file_indexed) { fprintf(stderr, "[cd] %s: PREGAP inside a file is not handled\n", cue); continue; }
+            ns[nn - 1].start += gap; fstart += gap; total += gap;
+            nt[cur].idx0 = fstart - gap;   /* the gap belongs to this track (its pregap) */
         } else if (!strncmp(p, "INDEX", 5) && cur >= 0) {
             int i, m, s2, f2;
             if (sscanf(p + 5, "%d %d:%d:%d", &i, &m, &s2, &f2) != 4) continue;
             u32 l = fstart + (u32)((m * 60 + s2) * 75 + f2);
+            file_indexed = 1;
             if (i == 0) nt[cur].idx0 = l;
             else if (i == 1) { nt[cur].idx1 = l; if (nt[cur].idx0 == ~0u) nt[cur].idx0 = l; }
         }
@@ -359,9 +375,13 @@ static int load_ccd(const char *ccd) {
     if (!c) return 0;
     char line[256]; Track nt[99]; int ntr = 0, cur = -1;
     memset(nt, 0, sizeof nt);
+    for (int t = 0; t < 99; t++) nt[t].idx0 = nt[t].idx1 = ~0u;   /* a track the file skips stays unset, and fails below */
     while (fgets(line, sizeof line, c)) {
         int n; u32 v;
-        if (sscanf(line, "[TRACK %d]", &n) == 1 && n >= 1 && n <= 99) { cur = n - 1; if (n > ntr) ntr = n; nt[cur].idx0 = nt[cur].idx1 = ~0u; nt[cur].audio = 0; }
+        if (line[0] == '[') {   /* a new section: only [TRACK n] with n in range is one whose fields are read */
+            cur = -1;
+            if (sscanf(line, "[TRACK %d]", &n) == 1 && n >= 1 && n <= 99) { cur = n - 1; if (n > ntr) ntr = n; nt[cur].audio = 0; }
+        }
         else if (cur < 0) continue;
         else if (sscanf(line, "MODE=%u", &v) == 1) nt[cur].audio = v == 0;
         else if (sscanf(line, "INDEX 0=%u", &v) == 1) nt[cur].idx0 = v;
@@ -384,6 +404,17 @@ static int load_ccd(const char *ccd) {
             u8 q[12];
             if (fseek(sf, (long)k * 96 + 12, SEEK_SET) || fread(q, 1, 12, sf) != 12) break;
             if ((q[0] & 15) == 1 && q[1] == bcd(t + 1) && q[2] == 0) { nt[t].idx0 = k; break; }
+        }
+        /* The other way round, also in N2O: the table of contents puts track 11 at 43:00:00, but the subchannel still says
+           track 10 until 43:30:08 (sector 195608). A drive pauses where the subchannel changes track, so that is where
+           the track starts for autopause and GetlocP; GetTD still gives the table's time, as a drive does. */
+        if (nt[t].idx0 == nt[t].idx1) {
+            u8 q[12];
+            if (!fseek(sf, (long)nt[t].idx1 * 96 + 12, SEEK_SET) && fread(q, 1, 12, sf) == 12 && (q[0] & 15) == 1 && q[1] == bcd(t))
+                for (u32 k = nt[t].idx1 + 1; k < nt[t].idx1 + 75 * 120; k++) {   /* up to 2 minutes on */
+                    if (fseek(sf, (long)k * 96 + 12, SEEK_SET) || fread(q, 1, 12, sf) != 12) break;
+                    if ((q[0] & 15) == 1 && q[1] == bcd(t + 1)) { nt[t].idx0 = k; break; }
+                }
         }
     }
     if (sf) fclose(sf);

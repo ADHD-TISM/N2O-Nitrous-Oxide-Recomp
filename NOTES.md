@@ -57,9 +57,14 @@ view credits, tutorial.
 ## Not verified / open
 
 - Nothing played by hand yet: input feel, the 3-place jump of the menu wheel, sound balance, frame pacing.
-- Track 11: the disc's own table of contents puts it at 43:00:00, 30 s before its audio starts (subchannel says
-  43:32:07). A real drive reports the same, so the game plays the last 30 s of track 10 before track 11. Left as is.
+- Track 11: the disc's table of contents puts it at 43:00:00, but the subchannel says track 10 until 43:30:08
+  (sector 195608). A drive pauses where the subchannel changes track, and so does the runtime now (the .sub is read
+  for this). So track 10 plays in full, and when the game asks for track 11 it gets the last 30 s of track 10, then
+  moves on: track 11 is never heard, as on a console with this disc (assumed from the dump; not checked on hardware).
 - "Load saved game" (game progress, not set-up) not tried with a save present; how progress is saved not found yet.
 - Hi-res `scale=2`: a race renders correctly (screenshot). Widescreen (`widescreen=16:9`), FSR and the GL renderer:
   inherited from dmrecomp, not checked for this game (Dave Mirra's HUD/sky/view-cone hooks are not set up for N2O).
+- After the Codex review (2026-12-11): fixed track 10 cut short, cue PREGAP at a file start, Play overwriting an
+  unread data sector, report timing, .cue file-name case on Linux, skipped tracks in a table, holds over 255 frames.
+  The PREGAP and file-case paths were not run (no such image at hand).
 - No launcher / packaging / RecompLauncher entry yet; no GitHub repo.
