@@ -14,6 +14,10 @@ Early. In scripted test runs: intro movie, menus, one-player races, both two-pla
 high scores, options, CD music (every track, one after another) and memory card saves all work. It has not had
 much play by hand yet. See [NOTES.md](NOTES.md) for what is checked and what is open.
 
+Widescreen (experimental): set `widescreen = 16:9` (or 16:10, 21:9, 32:9) in the settings, the in-game menu or
+RecompLauncher's Picture settings. Races show more of the tunnel with the HUD kept in shape; menus and split screen
+stay 4:3. Use 2x or 4x resolution for a clean HUD.
+
 ## Disc image
 
 - A `.cue` with its `.bin` tracks (one file per track, as most dumps are, or one file), or

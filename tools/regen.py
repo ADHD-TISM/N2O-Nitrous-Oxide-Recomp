@@ -112,6 +112,10 @@ def main(argv):
             f.write('#define GAME_HUD_SLOT %d\n' % int(g['hud_slot']))
         if g.get('sky_slot'):    # the drawing-list slot of the sky backdrop: widescreen squeezes it like the 3D picture
             f.write('#define GAME_SKY_SLOT %d\n' % int(g['sky_slot']))
+        if g.get('menu_backdrop'):   # [slot, sprites]: that many sprites before that slot of a 3D list make it a menu, kept 4:3 (mem.c)
+            f.write('#define GAME_MENU_SLOT %d\n#define GAME_MENU_SPRITES %d\n' % (int(g['menu_backdrop'][0]), int(g['menu_backdrop'][1])))
+        if g.get('split_4x3'):   # a split screen (the drawing area moves between frames) stays 4:3 with widescreen on
+            f.write('#define GAME_SPLIT_4X3 1\n')
         if g.get('near_clip'):   # widescreen cuts polygons at the camera's near plane (near_clip.h); only for a game checked with it
             f.write('#define GAME_NEAR_CLIP 1\n')
         if g.get('vertex_y'):    # [add, shift]: the game writes a corner's y as (y + add) >> shift before the GPU gets it (near clipping)

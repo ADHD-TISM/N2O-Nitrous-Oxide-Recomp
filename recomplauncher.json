@@ -109,6 +109,54 @@
       ]
     },
     {
+      "id": "widescreen",
+      "label": "Widescreen",
+      "in": "args",
+      "group": "Picture",
+      "help": "Shows more of the tunnel at the sides in a race, with the HUD kept in shape. Menus and split screen stay 4:3. Experimental.",
+      "choices": [
+        {
+          "label": "Game's option",
+          "args": []
+        },
+        {
+          "label": "Off (4:3)",
+          "args": [
+            "--set",
+            "widescreen=off"
+          ]
+        },
+        {
+          "label": "16:9",
+          "args": [
+            "--set",
+            "widescreen=16:9"
+          ]
+        },
+        {
+          "label": "16:10",
+          "args": [
+            "--set",
+            "widescreen=16:10"
+          ]
+        },
+        {
+          "label": "21:9",
+          "args": [
+            "--set",
+            "widescreen=21:9"
+          ]
+        },
+        {
+          "label": "32:9",
+          "args": [
+            "--set",
+            "widescreen=32:9"
+          ]
+        }
+      ]
+    },
+    {
       "id": "filter",
       "label": "Picture filter",
       "in": "args",

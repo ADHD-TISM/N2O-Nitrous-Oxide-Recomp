@@ -129,6 +129,7 @@ enum { L_VRAM = 1, L_HIRES = 2 };
 typedef struct {
     u8 type, textured, raw, semi, gouraud, semimode, big, layers, flipx, flipy; u16 col;
     int x, y, w, h;   /* C_RECT: the corner, the size; v[0] holds its colour and the texture place of the corner */
+    u8 sq; int sql, sqr;   /* C_RECT squeezed for widescreen (cmd_rect): its columns span sql to sqr, in quarters of a pixel */
     Vtx v[3]; TexInfo ti; DS ds;
 } Cmd;
 #define QCAP 60000
@@ -258,7 +259,7 @@ static int hz_take(const u16 *w, const u16 *r) {
 static Cmd *hi_cmd(int type) {
     if (!q && !(q = malloc(sizeof *q * QCAP))) host_fatal("Not enough memory for the drawing queue.");
     if (qn == QCAP) hi_flush();
-    Cmd *c = &q[qn++]; c->type = (u8)type; c->ds = ds_now(); c->layers = L_HIRES;
+    Cmd *c = &q[qn++]; c->type = (u8)type; c->ds = ds_now(); c->layers = L_HIRES; c->sq = 0;
     return c;
 }
 
@@ -458,6 +459,28 @@ static void rect_run(const Cmd *c, int S, int id, int n) {
         int mine = 0;   /* this worker owns one of the rows this console row becomes */
         for (int j = 0; j < S && !mine; j++) mine = n <= 1 || (((y * S + j) >> BAND_SHIFT) % n) == id;
         if (!mine) continue;
+        if (c->sq) {   /* squeezed (cmd_rect): each column of this layer shows the texel under its middle */
+            int a = c->sql * S, z = c->sqr * S;   /* the span in quarters of a pixel of this layer */
+            for (int X = (a - 2) >> 2; X <= (z + 2) >> 2; X++) {
+                int m = 4 * X + 2;   /* the column's middle */
+                if (m < a || m >= z || X < ds->dx1 * S || X >= (ds->dx2 + 1) * S) continue;
+                int xx = (int)((s64)(m - a) * c->w / (z - a));
+                u16 col = flat; int semi = c->semi;
+                if (c->textured) {
+                    u16 t = texel(ds, &c->ti, c->v[0].u + xx, c->v[0].v + yy);
+                    if (!t) continue;
+                    col = c->raw ? t : modulate(t, r, gg, b, X / S, y, 0);
+                    semi = c->semi && (t & 0x8000);
+                }
+                if (S == 1) { put(ds, &VR(X, y), col, semi, c->semimode); continue; }
+                for (int j = 0; j < S; j++) {
+                    int Y = y * S + j;
+                    if (n > 1 && ((Y >> BAND_SHIFT) % n) != id) continue;
+                    put(ds, &HV(X, Y), col, semi, c->semimode);
+                }
+            }
+            continue;
+        }
         for (int xx = 0; xx < c->w; xx++) {
             int x = c->x + xx; if (x < ds->dx1 || x > ds->dx2) continue;
             u16 col = flat; int semi = c->semi;
@@ -703,6 +726,16 @@ static void near_tri(const DS *ds, const Vtx *v, const NearVtx *nv, const int *i
    squeeze brings it back on screen. */
 int gpu_2d;
 extern int g_ws_kq;
+/* The lowest and highest left edge of the drawing area set (GP0 e3): N2O draws its split screen with the drawing
+   area moving between two places from one frame to the next, a one-player race always in one (GAME_SPLIT_4X3 in
+   host_common.c). Called once a frame: how far it moved over this frame and the one before. */
+static int area_lo = 0x7fffffff, area_hi = -0x7fffffff - 1, prev_lo = 0x7fffffff, prev_hi = -0x7fffffff - 1;
+int gpu_area_spread(void) {
+    int lo = area_lo < prev_lo ? area_lo : prev_lo, hi = area_hi > prev_hi ? area_hi : prev_hi;
+    prev_lo = area_lo; prev_hi = area_hi;
+    area_lo = 0x7fffffff; area_hi = -0x7fffffff - 1;
+    return hi >= lo ? hi - lo : 0;
+}
 static void cmd_polygon(void) {
     u32 c = fifo[0], op = c >> 24;
     int quad = op & 8, textured = op & 4, semi = op & 2, raw = op & 1, gouraud = op & 0x10;
@@ -790,8 +823,37 @@ static void cmd_rect(void) {
     int flipx = (g.texpage >> 12) & 1, flipy = (g.texpage >> 13) & 1;
     u16 flat = shade(r, gg, b, 0, 0, 0);
     DS ds = ds_now();
+    /* Widescreen: a sprite in the flat part of the list (gpu_2d, mem.c) is squeezed like a flat polygon (cmd_polygon),
+       towards the middle of the drawing area, so N2O's HUD digits and icons keep their shape. Its rows stay as they
+       are; its columns go from sql to sqr, in quarters of a pixel, and rect_run picks for each column of the picture
+       the texel under its middle. Left alone: one that spans nearly the whole width (a fade), and a flipped one. */
+    int sq = 0, sql = 0, sqr = 0;
+    if (gpu_2d == 1 && w > 0 && h > 0 && !flipx && !flipy) {
+        int wide = g.dx2 - g.dx1 + 1, mid = g.dx1 + wide / 2;
+        if (w < wide - wide / 8) {
+            sq = 1;
+            sql = mid * 4 + (int)(((s64)(x0 - mid) * 4 * g_ws_kq + 0x8000) >> 16);
+            sqr = mid * 4 + (int)(((s64)(x0 + w - mid) * 4 * g_ws_kq + 0x8000) >> 16);
+            if (sqr <= sql) return;   /* narrower than a quarter of a pixel: nothing of it is drawn */
+        }
+    }
+    if (sq && glmode) {   /* the graphics card: drawn as a quad with the same texels */
+        Vtx v[4];
+        int u0 = (int)(uv & 0xff), v0 = (int)((uv >> 8) & 0xff);
+        for (int i = 0; i < 4; i++) {
+            int p = (i & 1) ? sqr : sql;
+            v[i].x = p >> 2; v[i].fx = p & 3;
+            v[i].y = y0 + ((i & 2) ? h : 0);
+            v[i].u = u0 + ((i & 1) ? w : 0); v[i].v = v0 + ((i & 2) ? h : 0);
+            v[i].r = r; v[i].g = gg; v[i].b = b;
+        }
+        DS nd = ds; nd.dither = 0;   /* a sprite is never dithered; a polygon would be */
+        for (int t = 0; t < 2; t++) draw3(&nd, &v[t], &v[t + 1], &v[t + 2], textured, raw, semi, 0, &ti, semimode, 0);
+        return;
+    }
     if (!glmode) {   /* one queued command for the workers (rect_run), into vram and the high-resolution copy */
-        int x1 = x0 + w - 1, y1 = y0 + h - 1, cx0 = x0 < ds.dx1 ? ds.dx1 : x0, cy0 = y0 < ds.dy1 ? ds.dy1 : y0;
+        int bx0 = sq ? sql >> 2 : x0, bx1 = sq ? (sqr - 1) >> 2 : x0 + w - 1;   /* the columns it covers */
+        int x1 = bx1, y1 = y0 + h - 1, cx0 = bx0 < ds.dx1 ? ds.dx1 : bx0, cy0 = y0 < ds.dy1 ? ds.dy1 : y0;
         if (x1 > ds.dx2) x1 = ds.dx2; if (y1 > ds.dy2) y1 = ds.dy2;
         if (w <= 0 || h <= 0 || cx0 > x1 || cy0 > y1) return;
         u16 wm[32] = { 0 }, rm[32] = { 0 };
@@ -804,10 +866,21 @@ static void cmd_rect(void) {
             k->v[0].r = r; k->v[0].g = gg; k->v[0].b = b; k->v[0].u = (int)(uv & 0xff); k->v[0].v = (int)((uv >> 8) & 0xff);
             k->ti = ti; k->textured = textured != 0; k->raw = raw != 0; k->semi = semi != 0; k->semimode = (u8)semimode;
             k->flipx = (u8)flipx; k->flipy = (u8)flipy;
+            k->sq = (u8)sq; k->sql = sql; k->sqr = sqr;
             q_vram++;
             return;
         }
         /* it reads vram it writes (the queue is empty now): one pixel after another, as before */
+        if (sq) {   /* squeezed: the same drawing as the workers', done here, layer by layer */
+            Cmd k; memset(&k, 0, sizeof k);
+            k.type = C_RECT; k.ds = ds; k.x = x0; k.y = y0; k.w = w; k.h = h;
+            k.v[0].r = r; k.v[0].g = gg; k.v[0].b = b; k.v[0].u = (int)(uv & 0xff); k.v[0].v = (int)((uv >> 8) & 0xff);
+            k.ti = ti; k.textured = textured != 0; k.raw = raw != 0; k.semi = semi != 0; k.semimode = (u8)semimode;
+            k.sq = 1; k.sql = sql; k.sqr = sqr;
+            if (HS > 1) rect_run(&k, HS, 0, 1);   /* first: the 1x pass may write texels this one still reads */
+            rect_run(&k, 1, 0, 1);
+            return;
+        }
     }
     for (int yy = 0; yy < h; yy++) {
         int y = y0 + yy; if (y < g.dy1 || y > g.dy2) continue;
@@ -907,7 +980,7 @@ static void exec_cmd(void) {
     case 0x01: case 0x00: case 0x1f: return;
     case 0xe1: g.texpage = w & 0x3fff; return;
     case 0xe2: g.tw_mask_x = w & 31; g.tw_mask_y = (w >> 5) & 31; g.tw_off_x = (w >> 10) & 31; g.tw_off_y = (w >> 15) & 31; return;
-    case 0xe3: g.dx1 = w & 0x3ff; g.dy1 = (w >> 10) & 0x1ff; return;
+    case 0xe3: g.dx1 = w & 0x3ff; g.dy1 = (w >> 10) & 0x1ff; if ((int)g.dx1 < area_lo) area_lo = (int)g.dx1; if ((int)g.dx1 > area_hi) area_hi = (int)g.dx1; return;
     case 0xe4: g.dx2 = w & 0x3ff; g.dy2 = (w >> 10) & 0x1ff; return;
     case 0xe5: g.ox = sx11(w); g.oy = sx11(w >> 11); return;
     case 0xe6: g.set_mask = w & 1; g.check_mask = (w >> 1) & 1; if (glmode) gfx->r_mask(g.set_mask, g.check_mask); return;

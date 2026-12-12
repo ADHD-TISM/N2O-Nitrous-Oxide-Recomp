@@ -33,8 +33,13 @@ static u32 dma_words(int ch) {
 
 int mdec_dma_ready(int ch);  /* mdec.c: returns 0 to keep the channel busy */
 
-#include "game.h"   /* GAME_HUD_SLOT, GAME_SKY_SLOT */
+#include "game.h"   /* GAME_HUD_SLOT, GAME_SKY_SLOT, GAME_MENU_SLOT */
 extern int g_ws_kq, gpu_2d;
+/* Widescreen and menus (GAME_MENU_SLOT): N2O draws a menu that shows a 3D model (the ship select, the level select)
+   from the same list as a race, with the menu's backdrop and texts as sprites in the back slots, behind the model.
+   A race never puts sprites there. While the last 3D list had at least GAME_MENU_SPRITES of them, host_frame keeps
+   the picture 4:3, as for the menus without 3D: squeezed, the model would be right and the menu wide. */
+int g_ws_menu;
 #ifndef GAME_SKY_SLOT
 #define GAME_SKY_SLOT -1
 #endif
@@ -55,11 +60,17 @@ static void dma_run(int ch) {
                for the flat part, and gpu.c squeezes it like the 3D picture (GAME_HUD_SLOT, from games/<id>.json). The sky
                backdrop is flat too, in slot 1 (GAME_SKY_SLOT), and gets the same squeeze (ws_sky_left in host_common.c). */
             int slots = 0;
+#ifdef GAME_MENU_SLOT
+            int back_sprites = 0;   /* sprites in the back slots: a menu's backdrop (GAME_MENU_SLOT) */
+#endif
             for (int guard = 0; guard < 0x100000; guard++) {
                 u32 h = ram32(a);
 #ifdef GAME_HUD_SLOT
                 if (!(h >> 24)) slots++;
                 gpu_2d = g_ws_kq == 65536 ? 0 : slots == GAME_SKY_SLOT ? 2 : slots >= GAME_HUD_SLOT;   /* 2: the sky (gpu.c) */
+#endif
+#ifdef GAME_MENU_SLOT
+                if ((h >> 24) && slots < GAME_MENU_SLOT && (ram32(a + 4) >> 29) == 3) back_sprites++;   /* GP0 0x60-0x7f: a sprite */
 #endif
                 for (u32 i = 0, c = h >> 24; i < c; i++) gpu_write_gp0(ram32(a + 4 + 4 * i));
                 if (h & 0x800000) break;
@@ -67,7 +78,12 @@ static void dma_run(int ch) {
             }
             gpu_2d = 0;
 #ifdef GAME_HUD_SLOT
-            if (slots >= GAME_HUD_SLOT) gte_sxy_clear();   /* that was the 3D list: the next frame's projections start afresh */
+            if (slots >= GAME_HUD_SLOT) {
+                gte_sxy_clear();   /* that was the 3D list: the next frame's projections start afresh */
+#ifdef GAME_MENU_SLOT
+                g_ws_menu = back_sprites >= GAME_MENU_SPRITES;
+#endif
+            }
 #endif
             (void)slots;
         } else {

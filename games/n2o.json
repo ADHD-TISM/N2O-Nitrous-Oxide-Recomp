@@ -23,5 +23,12 @@
     ]
   },
   "extras": "games/n2o",
-  "fullcost_note": "VSync wait loops (main 8001a59c, new 80027184, n2o 80071f34) and the pad driver with its delay loop: they count loop turns, so the CPU assist must not halve their cost"
+  "fullcost_note": "VSync wait loops (main 8001a59c, new 80027184, n2o 80071f34) and the pad driver with its delay loop: they count loop turns, so the CPU assist must not halve their cost",
+  "hud_slot": 438,
+  "menu_backdrop": [
+    10,
+    16
+  ],
+  "split_4x3": true,
+  "widescreen_note": "Race list: 443 slots, 3D up to 437, HUD sprites and the help box from 438 (hud_slot). Ship and level select draw their menu as sprites before slot 10 (menu_backdrop: 16 or more keep the picture 4:3). Split screen stays 4:3 (split_4x3)."
 }

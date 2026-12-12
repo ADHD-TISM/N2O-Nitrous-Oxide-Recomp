@@ -992,7 +992,18 @@ void host_frame(void) {
     {   /* widescreen applies while 3D is being drawn, not in menus */
         static unsigned last_rtp, hot_until;
         unsigned n = g_gte_rtp - last_rtp; last_rtp = g_gte_rtp;
+        extern int g_ws_menu;   /* mem.c: a menu with a 3D model (GAME_MENU_SLOT) stays 4:3 */
         if (ws_ratio > 0 && n > 15) hot_until = frame_no + 15;
+        if (g_ws_menu) hot_until = 0;
+#ifdef GAME_SPLIT_4X3
+        {   /* a split screen stays 4:3: each view is narrow, and wider it shows the gaps where the game leaves out
+               scenery it does not expect to be seen. Told by the drawing area moving (gpu_area_spread) between two
+               frames; it stays 4:3 for 15 frames after the last move. */
+            int gpu_area_spread(void); static unsigned split_until;
+            if (gpu_area_spread() > 0) split_until = frame_no + 15;
+            if (frame_no < split_until) hot_until = 0;
+        }
+#endif
         ws_on = ws_ratio > 0 && frame_no < hot_until;
         g_ws_kq = ws_on ? (int)(65536.0 * (4.0 / 3.0) / ws_ratio + 0.5) : 65536;
 #ifdef GAME_VIEW_CONE
