@@ -30,7 +30,7 @@ Section numbers match the checklist. Status as of main `1f5a54e` (2026-12-12, af
 | 15 | Logging and crashes | Partial | `last-run.log` and `previous-run.log`; crash folder with `crash.txt`, minidump (Windows only), settings and log, dialog; stall watchdog; `--crash-at` test option; "Open log folder" | Not forced on N2O; Linux path untested |
 | 16 | Regression tests | Partial | `--script` (with N2O's held-button and player-2 additions), `--shot-every`, nopad, `tools/iterate.sh`; scripted runs of one player, two player and split screen (NOTES); `tools/cardtest.py`, `padtest.c`, `gltest.c`, `vktest.c` | `tools/golden.py` and `tools/sweep.py` still know only dmrecomp's games (`dmbmx`, `maxremix`): no N2O route, no N2O goldens; replays per mode |
 | 17 | Config versioning | Done | `config_version` 3, step migration, backup, clamping (dmrecomp code, unchanged) | — |
-| 18 | Licences | Partial | `LICENSE`; `third_party/rl_achievements` | One `THIRD_PARTY_LICENSES` list; About page |
+| 18 | Licences | Partial | `LICENSE`; `third_party/rl_achievements`; `THIRD_PARTY_LICENSES.md` (what the repository holds, what the release zip holds, what setup downloads; the llvm-mingw and Python entries checked against their downloads) | About page; the SDL 2 and Zig entries checked against a download |
 
 ## P1
 
