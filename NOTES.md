@@ -2,6 +2,29 @@
 
 Started 2026-12-11 from the dmrecomp PS1 runtime (dmrecomp commit 8440012).
 
+## Resume note (2026-12-15, branch modern-port)
+
+- Reviews: commits up to e0bb87e had Codex reviews. f1b5df9, addbfe2 and 7e644d1, and every commit of 2026-12-15, had
+  Claude reviews only (the owner asked for no Codex that day); each owes a Codex pass (`codex exec -s read-only`).
+- 2026-12-15: review fixes for those three; the DualShock plan (PlayStation names in the menu and launcher, README
+  Controllers, Controller report form); ported from dmrecomp v1.2.14: small minidump, log levels, version in the log
+  and title, F12 screenshot, Copy log, About page, monitor picker, user folder as %USERPROFILE% in the log, unplug
+  pause. Contents and open items: `work/release-next-contents.md` (work/ is not in git).
+- Worktrees from 2026-12-12, still uncommitted (each based as noted):
+  - ../n2o-wt-pg (on 7e644d1): vertex precision ported from dmrecomp b734623; two Claude review rounds applied; tests
+    passed then. Next: a review, rebase onto modern-port (host_common.c, launcher), commit. The goldens in
+    ../n2o-wt-golden/testrun were recorded with its exe (this folder's `testrun\mp\pg.exe`, not in git): race-4x differs without it
+    (re-recorded in this folder's testrun from 7e644d1 on 2026-12-15).
+  - ../n2o-wt-about (on e0bb87e): superseded by 0c676e2 (About page from dmrecomp, version from the launcher at run
+    time). Keep for reference or remove.
+  - ../n2o-wt-fxaa (on e0bb87e): FXAA from dmrecomp bc80edb; window-grab tests not run. Next: tests, review, commit.
+  - ../n2o-wt-golden, ../n2o-wt-lic, ../n2o-wt-vk: clean (their work is committed); removable, but keep n2o-wt-golden
+    while its goldens are wanted.
+  - LAUNCHER_VERSION: v0.1.2 shipped 2; modern-port says 8 (5 to 7 were taken by these worktrees).
+- Tools outside the repo: glslang `..\tools\glslang\bin\glslang.exe` (`tools/shaders.py build`), embeddable Python
+  for mkrelease `..\tools\pyembed`.
+- Left with the owner: Redump hashes, saves under the user profile, a separate 2D pass under FSR.
+
 ## Disc
 
 - Image used: `..\N2O Nitrous Oxide (U)\N2O.img` (CloneCD: `.ccd` + `.img` + `.sub`). A `.cue` with one `.bin` per
