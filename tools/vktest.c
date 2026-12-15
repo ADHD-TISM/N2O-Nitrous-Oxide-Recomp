@@ -27,6 +27,10 @@ int gfx_max_picture = 1 << 20, gfx_picture_failed_w, gfx_picture_failed_h;   /* 
 u16 vram[512 * 1024];
 void host_hotkey(int which) { (void)which; }
 void host_quit(void) { exit(0); }
+/* what plat_win32.c reads from the game's other files (host_common.c, logpriv.c), which this test does not link */
+int g_tap_hold = 1;
+char g_monitor[64] = "auto";
+const char *log_path(const char *p) { return p; }
 
 static const GfxBackend *be = &gfx_vk_backend;
 static int S = 2, fails;
