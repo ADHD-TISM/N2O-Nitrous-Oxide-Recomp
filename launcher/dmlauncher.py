@@ -3147,9 +3147,15 @@ def gui(root_dir, pinned=False, notice=None):
         elif sc and sc[3] == "choice" and key.startswith("pad_"):   # shown with PlayStation names, saved as the file spells them
             shown = tk.StringVar(value=pad_shown(var.get()))
             w = ttk.Combobox(parent, textvariable=shown, values=[pad_shown(c) for c in sc[4]], state="readonly", width=14)
-            def follow(a, b, conv):     # each name follows the other; it stops once they agree
-                return b.trace_add("write", lambda *_a: a.get() != conv(b.get()) and a.set(conv(b.get())))
-            tids = [(shown, follow(var, shown, pad_from_shown)), (var, follow(shown, var, pad_shown))]
+            # each name follows the other. Agreement is judged by the shown name, so a file spelling
+            # such as "B" or "Back+Start" is never rewritten (that would count as a launcher edit)
+            def from_shown(*_a):
+                if pad_shown(var.get()) != shown.get():
+                    var.set(pad_from_shown(shown.get()))
+            def to_shown(*_a):
+                if shown.get() != pad_shown(var.get()):
+                    shown.set(pad_shown(var.get()))
+            tids = [(shown, shown.trace_add("write", from_shown)), (var, var.trace_add("write", to_shown))]
 
             def untrace(_e, t=tids):   # var outlives the box (All settings is rebuilt): both traces go with it
                 while t:
