@@ -49,7 +49,7 @@ int g_turbo, g_auto_start;   /* test aids: --turbo, --auto-start N */
    after_first plays them in full once. */
 int g_skip_intro = 2;
 static int g_intro_seen;      /* intro_seen = 1: the start-up movies have played once, so after_first skips them */
-unsigned g_mdec_frames;      /* movie pictures decoded since start (mdec.c); never reset, unlike g_stat_mdec */
+unsigned g_mdec_frames;      /* movie pictures decoded since start (mdec.c) */
 static unsigned input_frame;
 #include "script_parse.h"   /* host_set_script: the --script / --script-file button script */
 
@@ -58,6 +58,8 @@ static u16 pad_state[2] = { 0xffff, 0xffff };
 static u8 pad_axes[2][4] = { { 128, 128, 128, 128 }, { 128, 128, 128, 128 } };
 static int pad_found[2];      /* a gamepad is plugged in for this player */
 static int log_input;         /* DM_LOG_INPUT is set (a test aid): every change of player 1's buttons is printed */
+static int input_logged;   /* the buttons last printed by the input log (0 also after the menu, which gives the game none) */
+static int log_verbose;       /* log_level = verbose: input changes and the timing lines of --stats too, for a bug report */
 static int test_nopad;        /* DMRECOMP_GFX_TEST has "nopad": gamepads, mouse buttons and keys are not read, so a scripted
                                  run cannot be disturbed by them. Keys too: a test window comes to the front when it opens,
                                  and whatever is typed then would reach the game (a golden run once played out differently) */
@@ -235,6 +237,12 @@ int host_set_option(const char *name, const char *val) {
     }
     if (!_stricmp(name, "intro_seen")) { g_intro_seen = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "rumble")) { g_rumble = atoi(val) != 0; return 1; }
+    if (!_stricmp(name, "log_level")) {
+        int v = !_stricmp(val, "verbose") ? 1 : !_stricmp(val, "normal") ? 0 : -1;
+        if (v < 0) return 0;
+        if (v != log_verbose) fprintf(stderr, "[log] level %s\n", v ? "verbose: player 1's button changes and timing lines" : "normal");
+        log_verbose = v; return 1;
+    }
     if (!_stricmp(name, "tap_hold")) { g_tap_hold = atoi(val) != 0; return 1; }
     if (!_stricmp(name, "stick_deadzone")) { char *e; long v = strtol(val, &e, 10); if (e == val || *e || v < 0 || v > 50) return 0; g_stick_deadzone = (int)v; return 1; }
     if (!_stricmp(name, "volume")) { char *e; long v = strtol(val, &e, 10); if (e == val || *e || v < 0 || v > 100) return 0; g_volume = (int)v; return 1; }
@@ -387,6 +395,8 @@ static void config_write_default(const char *path) {
                "# fast-forward is capped. scale_auto does not lower the resolution while it is on. 0 = frames are shown as soon as\n"
                "# they are ready and can tear\n"
                "vsync = 0\n"
+               "# normal, or verbose = the log also gets every change of player 1's buttons and timing lines each second, for a bug report\n"
+               "log_level = normal\n"
                "# 1 = hold 30 fps in busy scenes, 0 = console CPU timing with its slowdowns\n"
                "cpu_assist = 1\n"
                "# The movies shown when the game starts (the publisher, the developer and the intro): always = skip them every\n"
@@ -640,8 +650,7 @@ static void poll_input(void) {
         }
     if (g_turbo) turbo = 1;
     pad_state[0] = (u16)~b[0]; pad_state[1] = (u16)~b[1];
-    static u16 logged;
-    if (log_input && b[0] != logged) { logged = b[0]; fprintf(stderr, "[input] frame %u buttons %04x mouse %x\n", input_frame, b[0], mouse_held); }
+    if ((log_input || log_verbose) && b[0] != input_logged) { input_logged = b[0]; fprintf(stderr, "[input] frame %u buttons %04x mouse %x\n", input_frame, b[0], mouse_held); }
 }
 u16 host_pad_buttons(int port) { return port >= 0 && port < 2 ? pad_state[port] : 0xffff; }
 int host_pad_connected(int port) { return port == 0 || (port == 1 && (pad_found[1] || g_player2 == 2)); }   /* player 1 always has the keyboard */
@@ -1062,16 +1071,19 @@ void host_frame(void) {
             f0 = g_flip_total; m0 = g_mdec_frames;
         }
     }
-    if (g_stats && frame_no % 60 == 0) {
+    if ((g_stats || log_verbose) && frame_no % 60 == 0) {
         /* cpu= is the work this thread did (not the time it waited): other programs on the machine add little to it, so
            tools/golden.py compares that one */
         static double cpu_last; double cpu = thread_mcycles();
         fprintf(stderr, "[time] guest=%.0fms host=%.0fms cpu=%.1f" THREAD_WORK_UNIT " per 60 frames\n", t_guest, t_host, cpu_last > 0 ? cpu - cpu_last : 0.0);
         cpu_last = cpu; t_guest = t_host = 0;
     }
-    if (g_stats && frame_no % 60 == 0) {
-        fprintf(stderr, "[stats] t=%us mdec=%u sectors=%u prims=%u flips=%u ra=%08x sp=%08x exc=%d sr=%08x istat=%03x imask=%03x\n", frame_no / 60, g_stat_mdec, g_stat_sectors, g_stat_prims, g_stat_flips, cpu.r[31], cpu.r[29], bios_in_exception, cpu.sr, i_stat, i_mask);
-        g_stat_mdec = g_stat_sectors = g_stat_prims = g_stat_flips = 0;
+    if ((g_stats || log_verbose) && frame_no % 60 == 0) {
+        /* the counts since the last line; the counters themselves run on, as the stall watchdog above compares them */
+        static unsigned m0, s0, p0, f0;
+        fprintf(stderr, "[stats] t=%us mdec=%u sectors=%u prims=%u flips=%u ra=%08x sp=%08x exc=%d sr=%08x istat=%03x imask=%03x\n", frame_no / 60,
+                g_stat_mdec - m0, g_stat_sectors - s0, g_stat_prims - p0, g_stat_flips - f0, cpu.r[31], cpu.r[29], bios_in_exception, cpu.sr, i_stat, i_mask);
+        m0 = g_stat_mdec; s0 = g_stat_sectors; p0 = g_stat_prims; f0 = g_stat_flips;
         if (g_stats > 1) { fprintf(stderr, "[stack]"); print_stack(stderr, 0x800ee000u, 40); fprintf(stderr, "\n"); }
     }
     static u64 last_audio_cycles;
@@ -1115,6 +1127,10 @@ void host_frame(void) {
     if (menu_want || (menu_test_keys && frame_no == menu_test_frame)) {   /* the game stands still until the menu is closed */
         int asked = menu_want; menu_want = 0;
         menu_run(frame_no, asked ? NULL : menu_test_keys);
+        /* the game gets no buttons for a frame after the menu (pad_state below): the input log says so, and then prints
+           whatever is held after it */
+        if ((log_input || log_verbose) && input_logged != 0) fprintf(stderr, "[input] frame %u buttons 0000 (the menu closed)\n", input_frame);
+        input_logged = 0;
         menu_want = 0; wheel_waiting[0] = wheel_waiting[1] = 0; last_frame = t_enter = plat_now_ms();   /* the pause is neither game time nor host time */
         pad_state[0] = pad_state[1] = 0xffff;   /* what was held when the menu opened was let go long ago: the game must not get it now */
         tap_reset();

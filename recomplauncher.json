@@ -413,6 +413,33 @@
         "--set",
         "stick_deadzone={value}"
       ]
+    },
+    {
+      "id": "log",
+      "label": "Log detail",
+      "in": "args",
+      "group": "Game",
+      "help": "Verbose adds every change of player 1's buttons and a timing line each second to last-run.log, for a bug report (about 1 MB an hour). Set it back afterwards.",
+      "choices": [
+        {
+          "label": "Game's option",
+          "args": []
+        },
+        {
+          "label": "Normal",
+          "args": [
+            "--set",
+            "log_level=normal"
+          ]
+        },
+        {
+          "label": "Verbose",
+          "args": [
+            "--set",
+            "log_level=verbose"
+          ]
+        }
+      ]
     }
   ],
   "folders": {

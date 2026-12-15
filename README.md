@@ -74,6 +74,9 @@ where the game stood), `n2orecomp.dmp` (a small minidump for a debugger, Windows
 list, about 0.2 MB, up to 17 MB after a stack overflow) and copies of `n2orecomp.ini` and (when the launcher keeps
 one) `last-run.log`. It stays on this PC: nothing is sent anywhere. Send that folder with a bug report.
 
+`log_level = verbose` (RecompLauncher: Log detail) adds every change of player 1's buttons and a timing line each
+second to the log, for a bug report (about 1 MB an hour). `normal` (the default) keeps the log as before.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE). `third_party/` keeps its own licences.
