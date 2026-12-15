@@ -92,6 +92,9 @@ second to the log, for a bug report (about 1 MB an hour). `normal` (the default)
 In-game menu > More... > Copy log puts the end of this run's `last-run.log` (1 MB at most) on the clipboard, for a
 bug report. Only a game started from the launcher has a log of its own.
 
+In the log's path lines and in what Copy log puts on the clipboard, your user folder is written as `%USERPROFILE%`
+(Linux: `$HOME`), so a pasted log does not show your user name.
+
 In-game menu > More... > About shows the version and the licences of the code the game uses (the full list:
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)).
 

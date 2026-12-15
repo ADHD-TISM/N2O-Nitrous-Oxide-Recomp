@@ -97,6 +97,11 @@ void host_audio_push(const s16 *lr, int frames);
 int  gte_sxy_seen(u32 xy);          /* widescreen: this screen position came out of the GTE since the last 3D drawing list */
 void gte_sxy_clear(void);
 
+/* logpriv.c: the user's profile folder written as %USERPROFILE% / $HOME in the log and in Copy log */
+void log_private_init(void);
+size_t log_redact(const char *in, char *out, size_t cap);
+const char *log_path(const char *p);
+
 /* module dispatch */
 psx_fn psx_lookup(u32 addr);
 void exe_load_main(void);

@@ -334,7 +334,7 @@ static int load_cue(const char *cue) {
             *q2 = 0; snprintf(path, sizeof path, "%s%s", dir, q1 + 1);
             { void fix_case(char *path, size_t cap); fix_case(path, sizeof path); }   /* main.c: the name in another letter case */
             FILE *f = fopen(path, "rb");
-            if (!f) { fprintf(stderr, "[cd] %s: cannot open %s\n", cue, path); ok = 0; break; }
+            if (!f) { fprintf(stderr, "[cd] %s: cannot open %s\n", log_path(cue), log_path(path)); ok = 0; break; }
             fstart = total; ns[nn].f = f; ns[nn].start = total; ns[nn].n = file_sectors(f); total += ns[nn].n; nn++;
             file_indexed = 0;
         } else if (!strncmp(p, "TRACK", 5)) {
@@ -348,7 +348,7 @@ static int load_cue(const char *cue) {
             int m, s2, f2;
             if (sscanf(p + 6, "%d:%d:%d", &m, &s2, &f2) != 3) continue;
             u32 gap = (u32)((m * 60 + s2) * 75 + f2);
-            if (file_indexed) { fprintf(stderr, "[cd] %s: PREGAP inside a file is not handled\n", cue); continue; }
+            if (file_indexed) { fprintf(stderr, "[cd] %s: PREGAP inside a file is not handled\n", log_path(cue)); continue; }
             ns[nn - 1].start += gap; fstart += gap; total += gap;
             nt[cur].idx0 = fstart - gap;   /* the gap belongs to this track (its pregap) */
         } else if (!strncmp(p, "INDEX", 5) && cur >= 0) {
