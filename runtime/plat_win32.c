@@ -310,13 +310,16 @@ int plat_stderr_same(FILE *f) {   /* the same file: same volume and file index, 
            && a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
 }
 int plat_clipboard_set(const char *utf8) {   /* as Unicode text, so a path with other letters comes out right */
-    int wn = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
+    /* the log's paths are in the ANSI code page (no UTF-8 manifest): text that is not valid UTF-8 is read as that */
+    UINT cp = CP_UTF8;
+    int wn = MultiByteToWideChar(cp, MB_ERR_INVALID_CHARS, utf8, -1, NULL, 0);
+    if (wn <= 0) wn = MultiByteToWideChar(cp = CP_ACP, 0, utf8, -1, NULL, 0);
     if (wn <= 0) return 0;
     HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (size_t)wn * sizeof(wchar_t));
     if (!g) return 0;
     wchar_t *w = GlobalLock(g);
     if (!w) { GlobalFree(g); return 0; }
-    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, wn);
+    MultiByteToWideChar(cp, 0, utf8, -1, w, wn);
     GlobalUnlock(g);
     int open = 0;   /* clipboard history and other programs hold the clipboard for a moment after each change */
     for (int k = 0; k < 5 && !(open = OpenClipboard(wnd)); k++) Sleep(10);
