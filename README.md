@@ -69,6 +69,9 @@ Settings are in `n2orecomp.ini` in the working folder (written on the first star
 
 ## Logs and crash reports
 
+The window title and the log's `[version]` line name the release the game was built from (set by the launcher). A game
+built by hand or from `main` shows none in the title and logs "developer build".
+
 When the game crashes, it makes a folder `crash-YYYYMMDD-HHMMSS` in the game folder with `crash.txt` (the error and
 where the game stood), `n2orecomp.dmp` (a small minidump for a debugger, Windows only: thread stacks and the module
 list, about 0.2 MB, up to 17 MB after a stack overflow) and copies of `n2orecomp.ini` and (when the launcher keeps

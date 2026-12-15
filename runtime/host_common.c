@@ -7,9 +7,11 @@
 #include <errno.h>
 #include <sys/stat.h>   /* config_backup */
 #include <math.h>
+#include <time.h>   /* the screenshot key: file names */
 #include "hw.h"
 #include "host.h"
 #include "game.h"   /* GAME_NAME: written into gen/ by tools/regen.py */
+extern char g_version[33];   /* host_init (version_read) */
 #include "gfx.h"
 #include "near_clip.h"
 
@@ -680,8 +682,8 @@ void host_audio_push(const s16 *lr, int frames) {
 /* ------------------------------------------------------------ video --- */
 static void set_fullscreen(int on) { plat_set_fullscreen(on, fs_w, fs_h); g_fullscreen = on; }
 static void show_settings(void) {
-    char t[160];
-    snprintf(t, sizeof t, GAME_NAME " (static recomp) - %dx resolution%s, %s, %s%s",
+    char t[224];
+    snprintf(t, sizeof t, GAME_NAME " (static recomp%s%s) - %dx resolution%s, %s, %s%s", g_version[0] ? ", " : "", g_version,
              g_gpu_scale, g_scale_set ? "" : " (match)", g_filter == 2 ? "sharp bilinear" : g_filter ? "smooth" : "sharp", g_aspect ? "stretched" : "4:3", g_upscale ? ", FSR" : "");
     if (ws_ratio > 0) { char *e = t + strlen(t); snprintf(e, sizeof t - (size_t)(e - t), ", widescreen %.2f:1", ws_ratio); }
     plat_set_title(t);
@@ -754,7 +756,18 @@ void host_quit(void) {
     g_rumble = 0; host_pad_rumble(0, 0, 0); host_pad_rumble(1, 0, 0); plat_exit(0);
 }
 
+char g_version[33];   /* DMRECOMP_VERSION, the release this exe was built from (the launcher sets it); "" for a developer build */
+static void version_read(void) {   /* once, at start: printable ASCII, 32 characters at most, else none */
+    const char *v = getenv("DMRECOMP_VERSION");
+    size_t n = v ? strlen(v) : 0;
+    int ok = n > 0 && n < sizeof g_version;
+    for (size_t i = 0; ok && i < n; i++) ok = v[i] > 32 && v[i] < 127;
+    if (ok) memcpy(g_version, v, n + 1);
+    if (ok) fprintf(stderr, "[version] " GAME_NAME " static recomp, %s\n", g_version);
+    else fprintf(stderr, "[version] " GAME_NAME " static recomp, developer build (no usable DMRECOMP_VERSION)\n");
+}
 void host_init(void) {
+    version_read();
     plat_init();
     setvbuf(stdout, NULL, _IONBF, 0);   /* the game's own text (BIOS putchar, puts) must be in a log file even when the game is killed */
     { const char *tst = getenv("DMRECOMP_GFX_TEST"); test_nopad = tst && strstr(tst, "nopad"); }   /* read once, here */
