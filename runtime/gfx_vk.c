@@ -111,8 +111,7 @@ static int make_picture(int w, int h) {   /* an image for the CPU picture (0x00R
         .extent = { (uint32_t)w, (uint32_t)h, 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
         .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
     if (fsr_ok) ii.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
-    VkResult res;   /* why it failed: out of memory is not retried without SAMPLED (that would give up FSR for a picture a
-                       smaller scale can still show with it) */
+    VkResult res;   /* why it failed: out of memory keeps FSR on (see picture_failed) */
     { VkImage ni; if ((res = vkCreateImage(vkc.dev, &ii, NULL, &ni)) != VK_SUCCESS) goto picture_failed; pic = ni; }
     VkMemoryRequirements mr; vkGetImageMemoryRequirements(vkc.dev, pic, &mr);
     int t = vk_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -141,13 +140,18 @@ static int make_picture(int w, int h) {   /* an image for the CPU picture (0x00R
     return 1;
 picture_failed:
     free_picture();
-    if (fsr_ok && res != VK_ERROR_OUT_OF_DEVICE_MEMORY && res != VK_ERROR_OUT_OF_HOST_MEMORY) {
-        /* without SAMPLED it may be made: then FSR and sharp bilinear cannot read it. Out of memory is not retried: the
-           host steps down, and they stay on for the smaller picture it asks for next */
+    if (fsr_ok) {   /* without SAMPLED it may be made: then FSR and sharp bilinear cannot read it */
+        int oom = res == VK_ERROR_OUT_OF_DEVICE_MEMORY || res == VK_ERROR_OUT_OF_HOST_MEMORY;
         fsr_ok = 0;
         int r = make_picture(w, h);
         fsr_ok = 1;
-        if (r) disable_fsr();
+        /* out of memory: shown plain this time (no pic_view, so no FSR for it), and the host steps down where it can
+           (not at 1x, a movie or the menu), keeping FSR on for the smaller picture; anything else: FSR off for good */
+        if (r && oom) {
+            fprintf(stderr, "[video] Vulkan: no memory for a %dx%d picture FSR can read; shown without FSR\n", w, h);
+            gfx_picture_failed_w = w; gfx_picture_failed_h = h;
+        }
+        else if (r) disable_fsr();
         return r;
     }
     return 0;
@@ -570,14 +574,14 @@ static void vk_present(const GfxFrame *f) {
     /* the picture is placed like the OpenGL one: its offset from the bottom is (ch - h) / 2, so from the top it is the rest */
     int w = f->w < (int)sext.width ? f->w : (int)sext.width, h = f->h < (int)sext.height ? f->h : (int)sext.height;
     int x0 = ((int)sext.width - w) / 2, y0 = (int)sext.height - h - ((int)sext.height - h) / 2;
-    int fsr = fsr_ok && !fsr_broken && f->upscale && f->w > f->fb_w && f->h > f->fb_h
+    int fsr = fsr_ok && pic_view && !fsr_broken && f->upscale && f->w > f->fb_w && f->h > f->fb_h
         && w == f->w && h == f->h;
     if (fsr && (fimg_w != w || fimg_h != h) && !make_fsr_target(w, h)) {
         free_fsr_target();
         fsr_broken = 1; fprintf(stderr, "[video] Vulkan: no memory for FSR's picture; FSR is off\n");
         fsr = 0;
     }
-    int sb = !fsr && fsr_ok && pipe_sb && f->filter == 2;   /* sharp bilinear: drawn like RCAS, straight from the picture */
+    int sb = !fsr && fsr_ok && pic_view && pipe_sb && f->filter == 2;   /* sharp bilinear: drawn like RCAS, straight from the picture */
     if (f->on_gpu) gvk_flush();   /* the renderer's queued drawing goes to the queue before this frame's commands */
     vkWaitForFences(vkc.dev, 1, &fence, VK_TRUE, UINT64_MAX);
     if (!f->on_gpu) memcpy(stage_map, f->fb, (size_t)f->fb_w * f->fb_h * 4);
