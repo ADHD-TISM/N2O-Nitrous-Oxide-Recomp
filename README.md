@@ -18,6 +18,11 @@ Widescreen (experimental): set `widescreen = 16:9` (or 16:10, 21:9, 32:9) in the
 RecompLauncher's Picture settings. Races show more of the tunnel with the HUD kept in shape; menus and split screen
 stay 4:3. Use 2x or 4x resolution for a clean HUD.
 
+Monitor (Windows): `monitor = auto` (where Windows puts the window), `primary`, or a monitor's own name or any part
+of it, such as `AW3418` (the log lists the names at start; `Name#2` for the second of two with one name; a name not
+connected gives the primary monitor). The in-game menu (More... > Monitor) and the launcher set it too; it takes effect
+at the next start.
+
 ## Controllers
 
 Keyboard, mouse and gamepads all work. On Windows, Xbox pads are read through XInput; other pads through SDL 2 when
