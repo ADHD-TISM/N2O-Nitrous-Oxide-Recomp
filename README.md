@@ -18,6 +18,19 @@ Widescreen (experimental): set `widescreen = 16:9` (or 16:10, 21:9, 32:9) in the
 RecompLauncher's Picture settings. Races show more of the tunnel with the HUD kept in shape; menus and split screen
 stay 4:3. Use 2x or 4x resolution for a clean HUD.
 
+## Controllers
+
+Keyboard, mouse and gamepads all work. On Windows, Xbox pads are read through XInput; other pads through SDL 2 when
+`SDL2.dll` is beside the game (the launcher puts it there). N2O reads a digital pad: the left stick works the d-pad.
+Our own menus (the in-game menu and the launcher's settings) name pad buttons as on a PlayStation pad (Cross, Circle,
+Square, Triangle, L1, R1, L2, R2, L3, R3, Select, Start), whatever pad is attached; keyboard rows show key names. The settings file keeps the Xbox spelling (`a`, `b`, `lb`, `back`).
+
+Escape opens the in-game menu; on player 1's gamepad hold Select and Start (Back and Start on an Xbox pad, Share and
+Options on a DualShock 4, Create and Options on a DualSense). `pad_menu` changes that.
+
+PlayStation pads (DualShock 4, DualSense) should work but are untested: please tell us how yours works (Issues > New
+issue > Controller report). If a pad acts wrong when the game is started from Steam, turn off Steam Input for the game.
+
 ## Disc image
 
 - A `.cue` with its `.bin` tracks (one file per track, as most dumps are, or one file), or
