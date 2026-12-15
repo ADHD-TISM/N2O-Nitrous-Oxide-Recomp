@@ -802,8 +802,9 @@ static void present(void) {
         int s = (!d.enabled || d.depth24) ? 1 : gls ? gls : hs;   /* a movie or a blank screen is shown at 1x whatever the scale */
         int need_fb = !gls || g_shot_every || menu_capture;
         /* gfx_picture_failed_w, _h: the backend could not make room for a picture of that size (out of memory) and showed
-           nothing; this one is stepped down when it is at least as big (not a smaller one, such as the menu's) */
-        int failed = gfx_picture_failed_w && d.w * s >= gfx_picture_failed_w && d.h * s >= gfx_picture_failed_h;
+           nothing; this one is stepped down when it holds at least as many pixels (not a smaller one, such as the menu's;
+           by area, so a picture wider but less tall, or the other way, cannot dodge the step and fail again) */
+        int failed = gfx_picture_failed_w && (long long)d.w * s * d.h * s >= (long long)gfx_picture_failed_w * gfx_picture_failed_h;
         int ok = (!need_fb || fb_room((size_t)d.w * d.h * s * s)) && d.w * s <= gfx_max_picture && d.h * s <= gfx_max_picture && !failed;
         gfx_picture_failed_w = gfx_picture_failed_h = 0;
         if (!ok && s > 1) {   /* one step down, for good: no memory, or a picture wider than the backend can show */

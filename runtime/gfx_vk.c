@@ -68,18 +68,28 @@ int vk_find_mem(uint32_t bits, VkMemoryPropertyFlags want) {
         if ((bits & (1u << i)) && (vkc.mem.memoryTypes[i].propertyFlags & want) == want) return (int)i;
     return -1;
 }
+/* made into locals: Vulkan leaves an output undefined when a call fails, so *b, *m and *map are set only when all of it
+   worked; on a failure this cleans up after itself and leaves them null */
 int vk_make_buffer(size_t size, VkBufferUsageFlags use, VkBuffer *b, VkDeviceMemory *m, void **map) {
+    VkBuffer nb = VK_NULL_HANDLE; VkDeviceMemory nm = VK_NULL_HANDLE; void *nmap = NULL;
+    *b = VK_NULL_HANDLE; *m = VK_NULL_HANDLE; *map = NULL;
     VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = use, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
-    if (vkCreateBuffer(vkc.dev, &bi, NULL, b) != VK_SUCCESS) return 0;
-    VkMemoryRequirements mr; vkGetBufferMemoryRequirements(vkc.dev, *b, &mr);
+    if (vkCreateBuffer(vkc.dev, &bi, NULL, &nb) != VK_SUCCESS) return 0;
+    VkMemoryRequirements mr; vkGetBufferMemoryRequirements(vkc.dev, nb, &mr);
     /* a buffer the CPU reads back (screenshots, --shot-window) wants cached memory: reading uncached (write-combined) memory is many times slower */
     int t = (use & VK_BUFFER_USAGE_TRANSFER_DST_BIT) ? vk_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) : -1;
     if (t < 0) t = vk_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (t < 0) return 0;
+    if (t < 0) goto failed;
     VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)t };
-    if (vkAllocateMemory(vkc.dev, &ai, NULL, m) != VK_SUCCESS) return 0;
-    if (vkBindBufferMemory(vkc.dev, *b, *m, 0) != VK_SUCCESS) return 0;
-    return vkMapMemory(vkc.dev, *m, 0, VK_WHOLE_SIZE, 0, map) == VK_SUCCESS;
+    if (vkAllocateMemory(vkc.dev, &ai, NULL, &nm) != VK_SUCCESS) { nm = VK_NULL_HANDLE; goto failed; }
+    if (vkBindBufferMemory(vkc.dev, nb, nm, 0) != VK_SUCCESS) goto failed;
+    if (vkMapMemory(vkc.dev, nm, 0, VK_WHOLE_SIZE, 0, &nmap) != VK_SUCCESS) goto failed;
+    *b = nb; *m = nm; *map = nmap;
+    return 1;
+failed:
+    vkDestroyBuffer(vkc.dev, nb, NULL);
+    if (nm) vkFreeMemory(vkc.dev, nm, NULL);
+    return 0;
 }
 void vk_free_buffer(VkBuffer *b, VkDeviceMemory *m, void **map) {
     if (*map) vkUnmapMemory(vkc.dev, *m);
@@ -101,22 +111,28 @@ static int make_picture(int w, int h) {   /* an image for the CPU picture (0x00R
         .extent = { (uint32_t)w, (uint32_t)h, 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
         .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
     if (fsr_ok) ii.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
-    if (vkCreateImage(vkc.dev, &ii, NULL, &pic) != VK_SUCCESS) goto picture_failed;
+    VkResult res;   /* why it failed: out of memory is not retried without SAMPLED (that would give up FSR for a picture a
+                       smaller scale can still show with it) */
+    { VkImage ni; if ((res = vkCreateImage(vkc.dev, &ii, NULL, &ni)) != VK_SUCCESS) goto picture_failed; pic = ni; }
     VkMemoryRequirements mr; vkGetImageMemoryRequirements(vkc.dev, pic, &mr);
     int t = vk_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (t < 0) t = vk_find_mem(mr.memoryTypeBits, 0);
+    res = VK_ERROR_FEATURE_NOT_PRESENT;   /* no memory type for it: may differ without SAMPLED */
     if (t < 0) goto picture_failed;
     VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)t };
-    if (vkAllocateMemory(vkc.dev, &ai, NULL, &pic_mem) != VK_SUCCESS || vkBindImageMemory(vkc.dev, pic, pic_mem, 0) != VK_SUCCESS) goto picture_failed;
+    { VkDeviceMemory nm; if ((res = vkAllocateMemory(vkc.dev, &ai, NULL, &nm)) != VK_SUCCESS) goto picture_failed; pic_mem = nm; }
+    if ((res = vkBindImageMemory(vkc.dev, pic, pic_mem, 0)) != VK_SUCCESS) goto picture_failed;
     if (!vk_make_buffer((size_t)w * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &stage, &stage_mem, &stage_map)) return 0;
     pic_w = w; pic_h = h;
     if (fsr_ok) {
         VkImageViewCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = pic, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_B8G8R8A8_UNORM,
             .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
-        if (vkCreateImageView(vkc.dev, &vi, NULL, &pic_view) != VK_SUCCESS) {
+        VkImageView nv;
+        if (vkCreateImageView(vkc.dev, &vi, NULL, &nv) != VK_SUCCESS) {
             disable_fsr();
             return 1;
         }
+        pic_view = nv;
         VkDescriptorImageInfo di = { .sampler = samp, .imageView = pic_view, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         VkWriteDescriptorSet wr = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dset[0], .descriptorCount = 1,
             .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &di };
@@ -125,8 +141,9 @@ static int make_picture(int w, int h) {   /* an image for the CPU picture (0x00R
     return 1;
 picture_failed:
     free_picture();
-    if (fsr_ok) {   /* without SAMPLED it may be made: then FSR and sharp bilinear cannot read it. Out of memory fails
-                       again, and they stay on for the smaller picture the host asks for next */
+    if (fsr_ok && res != VK_ERROR_OUT_OF_DEVICE_MEMORY && res != VK_ERROR_OUT_OF_HOST_MEMORY) {
+        /* without SAMPLED it may be made: then FSR and sharp bilinear cannot read it. Out of memory is not retried: the
+           host steps down, and they stay on for the smaller picture it asks for next */
         fsr_ok = 0;
         int r = make_picture(w, h);
         fsr_ok = 1;
