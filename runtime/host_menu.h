@@ -170,17 +170,27 @@ int crash_open_folder(void);   /* crash.c: the game folder (logs, crash reports)
    0 no log file of this run, -1 empty, -2 could not copy */
 static int menu_copy_log(size_t *bytes) {
     struct stat st;   /* a plain file only: opening a pipe of that name could wait for ever */
-    if (stat("last-run.log", &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    /* EOVERFLOW: a regular file too big for this struct stat (past 2 GB on Windows); on the builds we ship only such a file overflows */
+    if (stat("last-run.log", &st) != 0 ? errno != EOVERFLOW : !S_ISREG(st.st_mode)) return 0;
     FILE *f = fopen("last-run.log", "rb");
     if (!f) return 0;
     if (!plat_stderr_same(f)) { fclose(f); return 0; }   /* only this run's own log: an older one would go into a report unseen */
     const long cap = 1L << 20, cap_bytes_max = cap;
-    long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+#ifdef _WIN32   /* long is 32 bits there: a log past 2 GB (debug logging, a long session) needs the 64-bit calls */
+#define LOG_SEEK _fseeki64
+#define LOG_TELL _ftelli64
+#else
+#define LOG_SEEK fseeko
+#define LOG_TELL ftello
+#endif
+    long long size = LOG_SEEK(f, 0, SEEK_END) == 0 ? (long long)LOG_TELL(f) : -1;
     if (size < 0) { fclose(f); return -2; }
     int cut = size > cap;
-    long from = cut ? size - cap - 1 : 0;   /* one byte more: is the cut at a line start? */
+    long long from = cut ? size - cap - 1 : 0;   /* one byte more: is the cut at a line start? */
     char *buf = malloc((size_t)(size - from) + 1);
-    size_t got = buf && fseek(f, from, SEEK_SET) == 0 ? fread(buf, 1, (size_t)(size - from), f) : 0;
+    size_t got = buf && LOG_SEEK(f, from, SEEK_SET) == 0 ? fread(buf, 1, (size_t)(size - from), f) : 0;
+#undef LOG_SEEK
+#undef LOG_TELL
     fclose(f);
     if (!buf) return -2;
     for (size_t k = 0; k < got; k++) if (!buf[k]) buf[k] = ' ';   /* a NUL would end the text early */
