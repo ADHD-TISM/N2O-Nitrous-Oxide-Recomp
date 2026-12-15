@@ -31,6 +31,10 @@ Options on a DualShock 4, Create and Options on a DualSense). `pad_menu` changes
 PlayStation pads (DualShock 4, DualSense) should work but are untested: please tell us how yours works (Issues > New
 issue > Controller report). If a pad acts wrong when the game is started from Steam, turn off Steam Input for the game.
 
+F12 (`key_screenshot`) saves what the window shows, without the in-game menu, as
+`screenshots/n2o-<date>-<time>.png` in the folder the game runs in (the game folder; under RecompLauncher its data
+folder).
+
 ## Disc image
 
 - A `.cue` with its `.bin` tracks (one file per track, as most dumps are, or one file), or
