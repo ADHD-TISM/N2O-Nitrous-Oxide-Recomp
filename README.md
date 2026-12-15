@@ -67,6 +67,13 @@ build/n2orecomp.exe "path/to/N2O.cue"
 
 Settings are in `n2orecomp.ini` in the working folder (written on the first start), or `--set name=value`.
 
+## Logs and crash reports
+
+When the game crashes, it makes a folder `crash-YYYYMMDD-HHMMSS` in the game folder with `crash.txt` (the error and
+where the game stood), `n2orecomp.dmp` (a small minidump for a debugger, Windows only: thread stacks and the module
+list, about 0.2 MB, up to 17 MB after a stack overflow) and copies of `n2orecomp.ini` and (when the launcher keeps
+one) `last-run.log`. It stays on this PC: nothing is sent anywhere. Send that folder with a bug report.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE). `third_party/` keeps its own licences.
