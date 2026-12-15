@@ -4,6 +4,7 @@
 #ifndef HOST_H
 #define HOST_H
 #include <stdint.h>
+#include <stdio.h>
 
 /* Key codes: letters and digits are their upper-case ASCII value, the rest are these. */
 enum { HK_UP = 256, HK_DOWN, HK_LEFT, HK_RIGHT, HK_ENTER, HK_BACKSPACE, HK_TAB, HK_SPACE, HK_LSHIFT, HK_RSHIFT,
@@ -64,6 +65,8 @@ void plat_menu_cursor(int on);      /* the in-game menu is open: show the pointe
 int  plat_focused(void);            /* the window has the keyboard (it is the one in front) */
 /* put the file "from" in the place of "to" in one step: there is no moment without "to". 1 when done. */
 int  plat_replace_file(const char *from, const char *to);
+int  plat_clipboard_set(const char *utf8);   /* the in-game menu's Copy log: text onto the clipboard; 1 = done */
+int  plat_stderr_same(FILE *f);              /* 1 = this process's stderr is that opened file (Copy log: this run's own log) */
 int  plat_key(int code);            /* key held, or tapped since the last plat_pump; and the window has the keyboard */
 extern int g_tap_hold;              /* ini tap_hold: 1 a short key tap is kept (above, and held 4 frames); 0 keys as held */
 int  plat_pad(int n, HostPad *p);   /* gamepad n (0 or 1): fills p and returns 1 when it is connected */

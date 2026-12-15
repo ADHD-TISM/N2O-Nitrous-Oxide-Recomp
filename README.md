@@ -84,6 +84,9 @@ one) `last-run.log`. It stays on this PC: nothing is sent anywhere. Send that fo
 `log_level = verbose` (RecompLauncher: Log detail) adds every change of player 1's buttons and a timing line each
 second to the log, for a bug report (about 1 MB an hour). `normal` (the default) keeps the log as before.
 
+In-game menu > More... > Copy log puts the end of this run's `last-run.log` (1 MB at most) on the clipboard, for a
+bug report. Only a game started from the launcher has a log of its own.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE). `third_party/` keeps its own licences.
