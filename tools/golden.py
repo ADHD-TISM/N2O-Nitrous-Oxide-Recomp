@@ -63,7 +63,7 @@ N2O_SCENARIOS = {
     'menus':      dict(script='3600:x,4300:x,4800:x', shots=[4000, 4500, 5000], end=5200, set=['skip_intro=never']),
     'race':       dict(script=N2O_ROUTE, shots=[6000, 7500, 9000, 10500, 11500], end=11600, set=['skip_intro=never']),
     'race-16x9':  dict(script=N2O_ROUTE, shots=[6000, 10500], end=10600, set=['skip_intro=never', 'widescreen=16:9']),
-    'race-21x9':  dict(script=N2O_ROUTE, shots=[6000, 10500], end=10600, set=['skip_intro=never', 'widescreen=21:9'], window='2520x1080'),
+    'race-21x9':  dict(script=N2O_ROUTE, shots=[6000, 10500], end=10600, set=['skip_intro=never', 'widescreen=21:9'], window='1680x720'),
     # the upscaled picture: 4x internal, vertex precision at its default (on)
     'race-4x':    dict(script=N2O_ROUTE, shots=[6000, 10500], end=10600, set=['skip_intro=never', 'scale=4']),
 }
@@ -77,7 +77,7 @@ def game_id():
         for l in open(os.path.join(ROOT, 'gen', 'game.h')):
             if l.startswith('#define GAME_ID'): return l.split('"')[1]
     except OSError: pass
-    return None   # no gen/: --game says which game
+    return None   # no gen/: --game says which game (before N2O this fell back to dmbmx; now the run stops and asks)
 
 
 def read_png(path):
@@ -230,10 +230,12 @@ def main(argv):
     gid = opts['game'] or game_id()
     if not gid: print('gen/game.h not found: give --game (dmbmx, maxremix or n2o)'); return 2
     if gid not in SCENARIOS_BY_GAME:   # it becomes a folder name, and check deletes a folder under it
-        print('--game must be dmbmx, maxremix or n2o, not %r' % gid); return 2
+        if opts['game']: print('--game must be dmbmx, maxremix or n2o, not %r' % gid)
+        else: print('gen/game.h names %r, which golden.py has no scenarios for' % gid)
+        return 2
     SCENARIOS = SCENARIOS_BY_GAME[gid]
     # absolute: the game runs from an empty temporary folder, where a relative --exe would not be found
-    exe = os.path.abspath(opts['exe'] or os.path.join(ROOT, 'build', EXE_NAME.get(gid, 'dmrecomp') + ('.exe' if os.name == 'nt' else '')))
+    exe = os.path.abspath(opts['exe'] or os.path.join(ROOT, 'build', EXE_NAME[gid] + ('.exe' if os.name == 'nt' else '')))
     if not os.path.isabs(cue) or not os.path.exists(cue): print('give the absolute path of the disc image'); return 2
     if not os.path.exists(exe): print('no game at %s: build it first or give --exe' % exe); return 2
     kind = opts['renderer'] + ('-window' if opts['window'] else '')
