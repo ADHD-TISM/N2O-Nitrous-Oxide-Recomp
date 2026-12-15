@@ -33,6 +33,9 @@ Square, Triangle, L1, R1, L2, R2, L3, R3, Select, Start), whatever pad is attach
 Escape opens the in-game menu; on player 1's gamepad hold Select and Start (Back and Start on an Xbox pad, Share and
 Options on a DualShock 4, Create and Options on a DualSense). `pad_menu` changes that.
 
+When the gamepad a player used in the last minute is unplugged (or another pad takes its place), the game pauses in
+the in-game menu and says so. Plug it back in and choose Resume (with player 1's pad or the keyboard).
+
 PlayStation pads (DualShock 4, DualSense) should work but are untested: please tell us how yours works (Issues > New
 issue > Controller report). If a pad acts wrong when the game is started from Steam, turn off Steam Input for the game.
 
