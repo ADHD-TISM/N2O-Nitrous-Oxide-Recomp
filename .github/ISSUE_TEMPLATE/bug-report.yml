@@ -45,7 +45,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What you did, what you expected, and what happened instead. Screenshots or a short clip help a lot.
+      description: What you did, what you expected, and what happened instead. Screenshots or a short clip help a lot; anything you attach is public at once.
     validations:
       required: true
   - type: textarea
@@ -60,10 +60,10 @@ body:
     attributes:
       label: Log
       description: |
+        Warning: this issue is public. Anyone can open a pasted log or an attached file at once. Read a log before you paste or attach it, and remove anything private.
         In the game menu, choose **More... > Copy log**, then paste here. Or attach `last-run.log` from the game folder.
         If the game crashed, zip and attach the newest `crash-YYYYMMDD-HHMMSS` folder in the game folder.
         If you paste a log, put a line of three backticks (```) above and below it, so it shows as plain text.
-        Read it before posting and remove anything private.
     validations:
       required: true
   - type: input
