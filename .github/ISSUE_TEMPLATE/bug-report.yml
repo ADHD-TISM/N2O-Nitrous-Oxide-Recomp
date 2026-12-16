@@ -62,8 +62,8 @@ body:
       description: |
         In the game menu, choose **More... > Copy log**, then paste here. Or attach `last-run.log` from the game folder.
         If the game crashed, zip and attach the newest `crash-YYYYMMDD-HHMMSS` folder in the game folder.
+        If you paste a log, put a line of three backticks (```) above and below it, so it shows as plain text.
         Read it before posting and remove anything private.
-      render: text
     validations:
       required: true
   - type: input
