@@ -479,7 +479,9 @@ static void menu_show(void) {
     f.cw = cw; f.ch = ch; f.w = w; f.h = h;
     f.filter = 1; f.fsr_sharp = g_fsr_sharp;   /* blended, never FSR: the text is small */
     f.vsync = g_vsync;   /* as the game's frames: opening the menu must not switch it (nor rebuild a Vulkan swapchain) */
+    int fw = gfx_picture_failed_w, fh = gfx_picture_failed_h;   /* the menu's picture never steps the game down; */
     gfx->present(&f);
+    gfx_picture_failed_w = fw; gfx_picture_failed_h = fh;      /* a game picture's failure still waits for present() */
 }
 
 /* ---- input: the pad buttons as the game would get them, plus keys that always work here ---- */
