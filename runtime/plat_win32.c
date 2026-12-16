@@ -309,18 +309,33 @@ int plat_stderr_same(FILE *f) {   /* the same file: same volume and file index, 
     return GetFileInformationByHandle(e, &a) && GetFileInformationByHandle(h, &b) && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber
            && a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
 }
+/* the log has paths in the ANSI code page (no UTF-8 manifest) and monitor names in UTF-8: each line is read as UTF-8
+   when it is valid UTF-8, else in that code page. -> the wide characters, the NUL included (only counted when w is NULL); 0 on error */
+static int clip_wide(const char *s, wchar_t *w, int cap) {
+    int total = 0;
+    for (;;) {
+        const char *e = strchr(s, '\n');
+        int len = e ? (int)(e - s + 1) : (int)strlen(s) + 1;   /* the last piece takes the NUL */
+        UINT cp = CP_UTF8;
+        int k = MultiByteToWideChar(cp, MB_ERR_INVALID_CHARS, s, len, NULL, 0);
+        if (k <= 0) k = MultiByteToWideChar(cp = CP_ACP, 0, s, len, NULL, 0);
+        if (k <= 0) return 0;
+        if (w && (k > cap - total || MultiByteToWideChar(cp, 0, s, len, w + total, k) != k)) return 0;
+        total += k;
+        if (!e) return total;
+        s = e + 1;
+    }
+}
 int plat_clipboard_set(const char *utf8) {   /* as Unicode text, so a path with other letters comes out right */
-    /* the log's paths are in the ANSI code page (no UTF-8 manifest): text that is not valid UTF-8 is read as that */
-    UINT cp = CP_UTF8;
-    int wn = MultiByteToWideChar(cp, MB_ERR_INVALID_CHARS, utf8, -1, NULL, 0);
-    if (wn <= 0) wn = MultiByteToWideChar(cp = CP_ACP, 0, utf8, -1, NULL, 0);
+    int wn = clip_wide(utf8, NULL, 0);
     if (wn <= 0) return 0;
     HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (size_t)wn * sizeof(wchar_t));
     if (!g) return 0;
     wchar_t *w = GlobalLock(g);
     if (!w) { GlobalFree(g); return 0; }
-    MultiByteToWideChar(cp, 0, utf8, -1, w, wn);
+    int got = clip_wide(utf8, w, wn);
     GlobalUnlock(g);
+    if (got != wn) { GlobalFree(g); return 0; }
     int open = 0;   /* clipboard history and other programs hold the clipboard for a moment after each change */
     for (int k = 0; k < 5 && !(open = OpenClipboard(wnd)); k++) Sleep(10);
     if (!open) { GlobalFree(g); return 0; }
