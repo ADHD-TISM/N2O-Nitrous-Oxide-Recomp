@@ -933,6 +933,12 @@ static void cmd_rect(void) {
 }
 
 static void line(int x0, int y0, int x1, int y1, u32 c0, u32 c1, int gouraud, int semi) {
+    if (gpu_2d == 1) {   /* widescreen: a flat line (the help box's frame, the gauge's arc) is squeezed like a flat polygon;
+                            always, as a line is never a fade, and the segments of a polyline must keep meeting */
+        int mid = g.dx1 + (g.dx2 - g.dx1 + 1) / 2;
+        x0 = mid + (int)(((s64)(x0 - mid) * g_ws_kq + 0x8000) >> 16);
+        x1 = mid + (int)(((s64)(x1 - mid) * g_ws_kq + 0x8000) >> 16);
+    }
     if (!glmode) {   /* it writes vram directly (plot): queued vram drawing, or a queued read of what it covers, goes first */
         u16 w[32] = { 0 };
         hz_box(w, (x0 < x1 ? x0 : x1) < g.dx1 ? g.dx1 : (x0 < x1 ? x0 : x1), (y0 < y1 ? y0 : y1) < g.dy1 ? g.dy1 : (y0 < y1 ? y0 : y1),
