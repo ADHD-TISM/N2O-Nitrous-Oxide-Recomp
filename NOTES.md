@@ -20,7 +20,7 @@ Started 2026-12-11 from the dmrecomp PS1 runtime (dmrecomp commit 8440012).
   - ../n2o-wt-fxaa (on e0bb87e): FXAA from dmrecomp bc80edb; window-grab tests not run. Next: tests, review, commit.
   - ../n2o-wt-golden, ../n2o-wt-lic, ../n2o-wt-vk: clean (their work is committed); removable, but keep n2o-wt-golden
     while its goldens are wanted.
-  - LAUNCHER_VERSION: v0.1.2 shipped 2; modern-port says 8 (5 to 7 were taken by these worktrees).
+  - LAUNCHER_VERSION: v0.1.2 shipped 2; v0.1.3 shipped 8 (5 to 7 were taken by these worktrees); 9 has the folder-swap fix.
 - Tools outside the repo: glslang `..\tools\glslang\bin\glslang.exe` (`tools/shaders.py build`), embeddable Python
   for mkrelease `..\tools\pyembed`.
 - Left with the owner: Redump hashes, saves under the user profile, a separate 2D pass under FSR.
