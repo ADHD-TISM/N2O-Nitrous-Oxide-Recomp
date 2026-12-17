@@ -958,9 +958,9 @@ static void present(void) {
            picture on screen is still the one drawn the other way */
         int gpu_kq_at(int y0, int h); int kq = ws_ratio > 0 ? gpu_kq_at(d.y, d.h) : -1;
         double ar = kq > 0 ? (4.0 / 3.0) * 65536.0 / kq : ws_on ? ws_ratio : 4.0 / 3.0;
-        h = (int)(cw / ar);
-        if (h > ch) { h = ch; w = (int)(ch * ar); }
-        if (g_integer_scale && h >= 240) { h -= h % 240; w = (int)(h * ar); }
+        h = (int)(cw / ar + 0.5);   /* rounded: kq is a whole number, so 21:9 comes back as 2.33334 and 1680 wide gave 719 rows */
+        if (h > ch) { h = ch; w = (int)(ch * ar + 0.5); }
+        if (g_integer_scale && h >= 240) { h -= h % 240; w = (int)(h * ar + 0.5); if (w > cw) w = cw; }   /* h may have been rounded up */
     }
     if (cw <= 0 || ch <= 0) return;
     /* match: the smallest scale whose picture is at least as tall as the one shown. Not decided on a 24-bit picture (a
